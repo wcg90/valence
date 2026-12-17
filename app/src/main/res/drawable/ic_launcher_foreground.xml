@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Top-left: High Energy Unpleasant (Red) -->
+    <path
+        android:fillColor="#E53935"
+        android:pathData="M30,30 L51,30 Q52,30 52,31 L52,51 Q52,52 51,52 L31,52 Q30,52 30,51 Z" />
+    <!-- Top-right: High Energy Pleasant (Yellow) -->
+    <path
+        android:fillColor="#FBC02D"
+        android:pathData="M56,31 Q56,30 57,30 L78,30 L78,51 Q78,52 77,52 L57,52 Q56,52 56,51 Z" />
+    <!-- Bottom-left: Low Energy Unpleasant (Blue) -->
+    <path
+        android:fillColor="#1E88E5"
+        android:pathData="M30,57 Q30,56 31,56 L51,56 Q52,56 52,57 L52,78 L31,78 Q30,78 30,77 Z" />
+    <!-- Bottom-right: Low Energy Pleasant (Green) -->
+    <path
+        android:fillColor="#43A047"
+        android:pathData="M56,57 Q56,56 57,56 L77,56 Q78,56 78,57 L78,77 Q78,78 77,78 L56,78 Z" />
+</vector>

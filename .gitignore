@@ -1,0 +1,25 @@
+# Local machine & SDK config
+local.properties
+
+# Gradle & build outputs
+.gradle/
+build/
+app/build/
+
+# IDE & Kotlin/Native caches
+.idea/
+*.iml
+.kotlin/
+.cxx/
+
+# Packaged binaries & signing keys
+*.apk
+*.aab
+*.ap_
+*.dex
+*.jks
+*.keystore
+
+# OS junk
+.DS_Store
+Thumbs.db

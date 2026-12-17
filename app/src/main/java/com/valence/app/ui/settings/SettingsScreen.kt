@@ -1,0 +1,751 @@
+package com.valence.app.ui.settings
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.valence.app.data.health.HealthConnectAvailability
+import com.valence.app.data.health.HealthConnectManager
+import com.valence.app.data.preferences.PickerMode
+import com.valence.app.domain.model.CustomTag
+import com.valence.app.domain.model.TagCategory
+import com.valence.app.ui.components.GeminiExportDialog
+import com.valence.app.ui.theme.AmoledBlack
+import com.valence.app.ui.theme.AmoledBorder
+import com.valence.app.ui.theme.AmoledSurface
+import com.valence.app.ui.theme.AmoledSurfaceHigh
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(
+    viewModel: SettingsViewModel,
+    modifier: Modifier = Modifier
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    var editingStartTime by remember { mutableStateOf(false) }
+    var editingEndTime by remember { mutableStateOf(false) }
+    var selectedTagCategory by remember { mutableStateOf(TagCategory.WHO) }
+    var newTagName by remember { mutableStateOf("") }
+    var tagToRename by remember { mutableStateOf<CustomTag?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var showGeminiDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.transientMessage) {
+        state.transientMessage?.let { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            viewModel.clearMessage()
+        }
+    }
+
+    val healthPermissionLauncher = rememberLauncherForActivityResult(
+        contract = PermissionController.createRequestPermissionResultContract()
+    ) {
+        viewModel.refreshSystemStatuses()
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.setNudgesEnabled(true)
+        } else {
+            Toast.makeText(context, "Notification permission required for nudges", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val backupTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        viewModel.onBackupFolderSelected(uri)
+    }
+
+    val restoreFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        viewModel.restoreFromFile(uri)
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(AmoledBlack)
+            .padding(horizontal = 16.dp)
+    ) {
+        Text(
+            text = "Settings",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 12.dp, bottom = 10.dp)
+        )
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // 1. Logging UX & Appearance
+            item(key = "logging_ux") {
+                SettingsCard(title = "Logging & Appearance") {
+                    Text(
+                        text = "Emotion Picker Layout",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = state.settings.pickerMode == PickerMode.UNIFIED_GRID,
+                            onClick = { viewModel.setPickerMode(PickerMode.UNIFIED_GRID) },
+                            label = { Text("Unified 6×6 (1-Tap)") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = state.settings.pickerMode == PickerMode.QUADRANT_DRILLDOWN,
+                            onClick = { viewModel.setPickerMode(PickerMode.QUADRANT_DRILLDOWN) },
+                            label = { Text("Quadrant → 3×3") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    HorizontalDivider(color = AmoledBorder)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Material You Dynamic Accents",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "Keeps pure AMOLED #000000 background",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = state.settings.useDynamicColor,
+                            onCheckedChange = { viewModel.setDynamicColor(it) }
+                        )
+                    }
+                }
+            }
+
+            // 2. Health Connect Status Card
+            item(key = "health_connect") {
+                val hc = state.healthStatus
+                SettingsCard(title = "Health Connect") {
+                    val statusHeadline = when (hc.availability) {
+                        HealthConnectAvailability.AVAILABLE -> when {
+                            hc.allGranted -> "Connected — all 4 metrics enabled"
+                            hc.anyGranted -> "Partially connected"
+                            else -> "Available — permissions not granted"
+                        }
+                        HealthConnectAvailability.PROVIDER_UPDATE_REQUIRED ->
+                            "Health Connect update required"
+                        HealthConnectAvailability.UNAVAILABLE ->
+                            "Health Connect unavailable on this device"
+                    }
+                    Text(
+                        text = statusHeadline,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HealthPermissionBadge("Sleep", hc.sleepGranted)
+                        HealthPermissionBadge("HRV", hc.hrvGranted)
+                        HealthPermissionBadge("Resting HR", hc.restingHrGranted)
+                        HealthPermissionBadge("Steps", hc.stepsGranted)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                if (hc.availability == HealthConnectAvailability.AVAILABLE) {
+                                    healthPermissionLauncher.launch(HealthConnectManager.requiredPermissions)
+                                } else {
+                                    val intent = Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)
+                                    runCatching { context.startActivity(intent) }
+                                }
+                            },
+                            enabled = hc.availability != HealthConnectAvailability.UNAVAILABLE,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (hc.allGranted) "Review Permissions" else "Grant Permissions")
+                        }
+                    }
+                }
+            }
+
+            // 3. Randomized Nudges
+            item(key = "nudges") {
+                val s = state.settings
+                SettingsCard(title = "Randomized Nudges") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Enable Daily Nudges",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = s.scheduledNudgesSummary.ifEmpty { "Randomized check-in reminders" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = s.nudgesEnabled,
+                            onCheckedChange = { wantEnable ->
+                                if (wantEnable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.POST_NOTIFICATIONS
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (!granted) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        return@Switch
+                                    }
+                                }
+                                viewModel.setNudgesEnabled(wantEnable)
+                            }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { editingStartTime = true },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Start: ${formatMinutes(s.nudgeStartMinutes)}")
+                        }
+                        OutlinedButton(
+                            onClick = { editingEndTime = true },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("End: ${formatMinutes(s.nudgeEndMinutes)}")
+                        }
+                    }
+
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Daily nudges", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "${s.nudgeDailyCount} / day",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Slider(
+                            value = s.nudgeDailyCount.toFloat(),
+                            onValueChange = { viewModel.setNudgeDailyCount(it.roundToInt()) },
+                            valueRange = 1f..6f,
+                            steps = 4
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Minimum spacing",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(60, 90, 120, 180, 240).forEach { mins ->
+                                FilterChip(
+                                    selected = s.nudgeMinSpacingMinutes == mins,
+                                    onClick = { viewModel.setNudgeMinSpacing(mins) },
+                                    label = { Text("${mins}m") }
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = s.nudgeWeekdaysEnabled,
+                            onClick = {
+                                viewModel.setNudgeDays(!s.nudgeWeekdaysEnabled, s.nudgeWeekendsEnabled)
+                            },
+                            label = { Text("Weekdays") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = s.nudgeWeekendsEnabled,
+                            onClick = {
+                                viewModel.setNudgeDays(s.nudgeWeekdaysEnabled, !s.nudgeWeekendsEnabled)
+                            },
+                            label = { Text("Weekends") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    if (!state.canScheduleExactAlarms && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                    data = Uri.parse("package:${context.packageName}")
+                                }
+                                runCatching { context.startActivity(intent) }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Allow Exact Alarms (Optional)")
+                        }
+                    }
+                }
+            }
+
+            // 4. Custom Quick Tags Editor
+            item(key = "custom_tags") {
+                val categoryTags = state.tags.filter { it.category == selectedTagCategory }
+                SettingsCard(title = "Custom Quick Tags") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TagCategory.entries.forEach { cat ->
+                            FilterChip(
+                                selected = selectedTagCategory == cat,
+                                onClick = { selectedTagCategory = cat },
+                                label = { Text(cat.label) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = newTagName,
+                            onValueChange = { newTagName = it },
+                            placeholder = { Text("Add ${selectedTagCategory.label} tag...") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                viewModel.addCustomTag(selectedTagCategory, newTagName)
+                                newTagName = ""
+                            },
+                            enabled = newTagName.isNotBlank()
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = "Add tag")
+                        }
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        categoryTags.forEach { tag ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = AmoledSurfaceHigh,
+                                modifier = Modifier.border(1.dp, AmoledBorder, RoundedCornerShape(10.dp))
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                                ) {
+                                    Text(
+                                        text = tag.name,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            tagToRename = tag
+                                            renameText = tag.name
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = "Rename tag",
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.deleteCustomTag(tag.id) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "Delete tag",
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. Backups & Cross-App Export (SAF + Gemini)
+            item(key = "backups_export") {
+                val s = state.settings
+                SettingsCard(title = "Backups & Portability") {
+                    Text(
+                        text = if (s.backupFolderName != null) {
+                            "Folder: ${s.backupFolderName}"
+                        } else {
+                            "No backup folder selected (supports Google Drive or local folder via SAF)"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (s.lastBackupUtc != null || s.lastBackupStatus != null) {
+                        val timeFormatted = s.lastBackupUtc?.let { formatUtcToLocal(it) }
+                        Text(
+                            text = listOfNotNull(s.lastBackupStatus, timeFormatted).joinToString(" • "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { backupTreeLauncher.launch(null) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (s.backupTreeUri == null) "Pick Folder" else "Change Folder")
+                        }
+
+                        Button(
+                            onClick = { viewModel.backupNow() },
+                            enabled = s.backupTreeUri != null && !state.isBackupRunning,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Outlined.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (state.isBackupRunning) "Working..." else "Backup Now")
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Rolling daily backup copies",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = "Also writes valence_backup_YYYY-MM-DD.json",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = s.rollingDailyBackupEnabled,
+                            onCheckedChange = { viewModel.setRollingDailyBackup(it) }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { restoreFileLauncher.launch(arrayOf("application/json", "*/*")) },
+                            enabled = !state.isBackupRunning,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Restore JSON")
+                        }
+
+                        OutlinedButton(
+                            onClick = { showGeminiDialog = true },
+                            enabled = state.allCheckIns.isNotEmpty(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Analyze in Gemini")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (editingStartTime) {
+        val current = state.settings.nudgeStartMinutes
+        val pickerState = rememberTimePickerState(
+            initialHour = current / 60,
+            initialMinute = current % 60
+        )
+        AlertDialog(
+            onDismissRequest = { editingStartTime = false },
+            title = { Text("Window Start Time") },
+            text = { TimePicker(state = pickerState) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.setNudgeWindow(
+                            startMinutes = pickerState.hour * 60 + pickerState.minute,
+                            endMinutes = state.settings.nudgeEndMinutes
+                        )
+                        editingStartTime = false
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingStartTime = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (editingEndTime) {
+        val current = state.settings.nudgeEndMinutes
+        val pickerState = rememberTimePickerState(
+            initialHour = current / 60,
+            initialMinute = current % 60
+        )
+        AlertDialog(
+            onDismissRequest = { editingEndTime = false },
+            title = { Text("Window End Time") },
+            text = { TimePicker(state = pickerState) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.setNudgeWindow(
+                            startMinutes = state.settings.nudgeStartMinutes,
+                            endMinutes = pickerState.hour * 60 + pickerState.minute
+                        )
+                        editingEndTime = false
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingEndTime = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    tagToRename?.let { target ->
+        AlertDialog(
+            onDismissRequest = { tagToRename = null },
+            title = { Text("Rename Tag") },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.renameCustomTag(target.id, renameText)
+                        tagToRename = null
+                    },
+                    enabled = renameText.isNotBlank()
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { tagToRename = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showGeminiDialog) {
+        GeminiExportDialog(
+            allCheckIns = state.allCheckIns,
+            onDismiss = { showGeminiDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun SettingsCard(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = AmoledSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, AmoledBorder, RoundedCornerShape(16.dp))
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            content()
+        }
+    }
+}
+
+@Composable
+private fun HealthPermissionBadge(label: String, granted: Boolean) {
+    val dotColor = if (granted) Color(0xFF43A047) else Color(0xFF6E6E6E)
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = AmoledSurfaceHigh,
+        modifier = Modifier.border(1.dp, AmoledBorder, RoundedCornerShape(999.dp))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (granted) {
+                Icon(
+                    imageVector = Icons.Outlined.CheckCircle,
+                    contentDescription = null,
+                    tint = dotColor,
+                    modifier = Modifier.size(14.dp)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+private fun formatMinutes(totalMinutes: Int): String {
+    val clamped = totalMinutes.coerceIn(0, 23 * 60 + 59)
+    val time = LocalTime.of(clamped / 60, clamped % 60)
+    return time.format(DateTimeFormatter.ofPattern("h:mm a"))
+}
+
+private fun formatUtcToLocal(utcString: String): String {
+    return runCatching {
+        val instant = Instant.parse(utcString)
+        val local = instant.atZone(ZoneId.systemDefault())
+        local.format(DateTimeFormatter.ofPattern("MMM d, h:mm a"))
+    }.getOrDefault(utcString)
+}

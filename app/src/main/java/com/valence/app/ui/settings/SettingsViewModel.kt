@@ -1,0 +1,235 @@
+package com.valence.app.ui.settings
+
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.valence.app.data.backup.SafBackupManager
+import com.valence.app.data.health.HealthConnectAvailability
+import com.valence.app.data.health.HealthConnectManager
+import com.valence.app.data.health.HealthConnectStatus
+import com.valence.app.data.notifications.NudgeScheduler
+import com.valence.app.data.preferences.PickerMode
+import com.valence.app.data.preferences.SettingsRepository
+import com.valence.app.data.preferences.UserSettings
+import com.valence.app.data.repository.CheckInRepository
+import com.valence.app.domain.model.CheckIn
+import com.valence.app.domain.model.CustomTag
+import com.valence.app.domain.model.TagCategory
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class SettingsUiState(
+    val settings: UserSettings = UserSettings(),
+    val tags: List<CustomTag> = emptyList(),
+    val allCheckIns: List<CheckIn> = emptyList(),
+    val healthStatus: HealthConnectStatus = HealthConnectStatus(HealthConnectAvailability.UNAVAILABLE),
+    val canScheduleExactAlarms: Boolean = true,
+    val isBackupRunning: Boolean = false,
+    val transientMessage: String? = null
+)
+
+class SettingsViewModel(
+    private val settingsRepository: SettingsRepository,
+    private val checkInRepository: CheckInRepository,
+    private val healthConnectManager: HealthConnectManager,
+    private val safBackupManager: SafBackupManager,
+    private val nudgeScheduler: NudgeScheduler
+) : ViewModel() {
+
+    private val healthStatus = MutableStateFlow(
+        HealthConnectStatus(healthConnectManager.getAvailability())
+    )
+    private val isBackupRunning = MutableStateFlow(false)
+    private val transientMessage = MutableStateFlow<String?>(null)
+    private val canExactAlarms = MutableStateFlow(nudgeScheduler.canScheduleExactAlarms())
+
+    val uiState: StateFlow<SettingsUiState> = combine(
+        settingsRepository.settingsFlow,
+        checkInRepository.customTagsFlow,
+        checkInRepository.allCheckInsFlow,
+        healthStatus,
+        combine(canExactAlarms, isBackupRunning, transientMessage) { a, b, c -> Triple(a, b, c) }
+    ) { settings, tags, checkIns, hc, extras ->
+        SettingsUiState(
+            settings = settings,
+            tags = tags,
+            allCheckIns = checkIns,
+            healthStatus = hc,
+            canScheduleExactAlarms = extras.first,
+            isBackupRunning = extras.second,
+            transientMessage = extras.third
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = SettingsUiState()
+    )
+
+    init {
+        refreshSystemStatuses()
+    }
+
+    fun refreshSystemStatuses() {
+        viewModelScope.launch {
+            healthStatus.value = healthConnectManager.getStatus()
+            canExactAlarms.value = nudgeScheduler.canScheduleExactAlarms()
+        }
+    }
+
+    fun clearMessage() {
+        transientMessage.value = null
+    }
+
+    fun setPickerMode(mode: PickerMode) {
+        viewModelScope.launch {
+            settingsRepository.setPickerMode(mode)
+        }
+    }
+
+    fun setDynamicColor(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setUseDynamicColor(enabled)
+        }
+    }
+
+    fun setNudgesEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateNudgeSettings { it.copy(nudgesEnabled = enabled) }
+            nudgeScheduler.rescheduleAll()
+        }
+    }
+
+    fun setNudgeWindow(startMinutes: Int, endMinutes: Int) {
+        viewModelScope.launch {
+            val clampedStart = startMinutes.coerceIn(0, 23 * 60 + 30)
+            val clampedEnd = endMinutes.coerceIn(clampedStart + 30, 23 * 60 + 59)
+            settingsRepository.updateNudgeSettings {
+                it.copy(nudgeStartMinutes = clampedStart, nudgeEndMinutes = clampedEnd)
+            }
+            nudgeScheduler.rescheduleAll()
+        }
+    }
+
+    fun setNudgeDailyCount(count: Int) {
+        viewModelScope.launch {
+            settingsRepository.updateNudgeSettings {
+                it.copy(nudgeDailyCount = count.coerceIn(1, 6))
+            }
+            nudgeScheduler.rescheduleAll()
+        }
+    }
+
+    fun setNudgeMinSpacing(minutes: Int) {
+        viewModelScope.launch {
+            settingsRepository.updateNudgeSettings {
+                it.copy(nudgeMinSpacingMinutes = minutes.coerceAtLeast(15))
+            }
+            nudgeScheduler.rescheduleAll()
+        }
+    }
+
+    fun setNudgeDays(weekdays: Boolean, weekends: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateNudgeSettings {
+                it.copy(nudgeWeekdaysEnabled = weekdays, nudgeWeekendsEnabled = weekends)
+            }
+            nudgeScheduler.rescheduleAll()
+        }
+    }
+
+    fun addCustomTag(category: TagCategory, name: String) {
+        viewModelScope.launch {
+            val added = checkInRepository.addCustomTag(category, name)
+            if (!added) {
+                transientMessage.value = "Tag could not be added (empty or duplicate)."
+            }
+        }
+    }
+
+    fun renameCustomTag(id: Long, newName: String) {
+        viewModelScope.launch {
+            checkInRepository.renameCustomTag(id, newName)
+        }
+    }
+
+    fun deleteCustomTag(id: Long) {
+        viewModelScope.launch {
+            checkInRepository.deleteCustomTag(id)
+        }
+    }
+
+    fun onBackupFolderSelected(treeUri: Uri?) {
+        if (treeUri == null) return
+        viewModelScope.launch {
+            safBackupManager.persistBackupFolderUri(treeUri)
+                .onSuccess { folderName ->
+                    nudgeScheduler.scheduleDailyBackupAlarm()
+                    transientMessage.value = "Backup folder set: $folderName"
+                }
+                .onFailure { err ->
+                    transientMessage.value = "Folder setup failed: ${err.message}"
+                }
+        }
+    }
+
+    fun setRollingDailyBackup(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setRollingDailyBackupEnabled(enabled)
+        }
+    }
+
+    fun backupNow() {
+        viewModelScope.launch {
+            isBackupRunning.value = true
+            safBackupManager.backupNow(force = true)
+                .onSuccess { result ->
+                    transientMessage.value = "Saved ${result.checkInCount} entries to ${result.primaryFileName}"
+                }
+                .onFailure { err ->
+                    transientMessage.value = err.message ?: "Backup failed"
+                }
+            isBackupRunning.value = false
+        }
+    }
+
+    fun restoreFromFile(uri: Uri?) {
+        if (uri == null) return
+        viewModelScope.launch {
+            isBackupRunning.value = true
+            safBackupManager.restoreFromUri(uri)
+                .onSuccess { res ->
+                    transientMessage.value = "Restored ${res.restoredCount} check-ins"
+                }
+                .onFailure { err ->
+                    transientMessage.value = "Restore failed: ${err.message}"
+                }
+            isBackupRunning.value = false
+        }
+    }
+
+    companion object {
+        fun factory(
+            settingsRepository: SettingsRepository,
+            checkInRepository: CheckInRepository,
+            healthConnectManager: HealthConnectManager,
+            safBackupManager: SafBackupManager,
+            nudgeScheduler: NudgeScheduler
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return SettingsViewModel(
+                    settingsRepository = settingsRepository,
+                    checkInRepository = checkInRepository,
+                    healthConnectManager = healthConnectManager,
+                    safBackupManager = safBackupManager,
+                    nudgeScheduler = nudgeScheduler
+                ) as T
+            }
+        }
+    }
+}
