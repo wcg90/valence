@@ -45,7 +45,9 @@ class BackupAndGeminiExportTest {
                 sleepDurationMinutes = 455,
                 hrvRmssdMs = 58.4,
                 restingHrBpm = 54,
-                stepsToday = 3210
+                stepsToday = 3210,
+                drinksToday = 1,
+                drinksYesterday = 2
             )
         )
 
@@ -72,6 +74,8 @@ class BackupAndGeminiExportTest {
         assertTrue(encoded.contains("\"hrv_rmssd_ms\""))
         assertTrue(encoded.contains("\"resting_hr_bpm\""))
         assertTrue(encoded.contains("\"steps_today\""))
+        assertTrue(encoded.contains("\"drinks_today\""))
+        assertTrue(encoded.contains("\"drinks_yesterday\""))
 
         val decoded = prettyJson.decodeFromString<ValenceBackupPayload>(encoded)
         val restored = decoded.checkIns.first().toDomainOrNull()
@@ -95,7 +99,12 @@ class BackupAndGeminiExportTest {
             tagsWhere = listOf("Home"),
             tagsActivity = listOf("Relaxing"),
             note = "Tea, quiet morning",
-            healthContext = HealthContext(sleepDurationMinutes = 460, stepsToday = 1500)
+            healthContext = HealthContext(
+                sleepDurationMinutes = 460,
+                stepsToday = 1500,
+                drinksToday = 0,
+                drinksYesterday = 2
+            )
         )
 
         val csvPrompt = GeminiExportFormatter.buildPrompt(
@@ -105,6 +114,7 @@ class BackupAndGeminiExportTest {
         )
         assertTrue(csvPrompt.contains("logical_date,local_time,tz,emotion"))
         assertTrue(csvPrompt.contains("2026-12-17,10:02,-05:00,Calm,LOW_PLEASANT,5,2"))
+        assertTrue(csvPrompt.contains("460,,,1500,0,2,"))
         assertTrue(csvPrompt.contains("\"Tea, quiet morning\""))
 
         val jsonPrompt = GeminiExportFormatter.buildPrompt(
@@ -114,5 +124,6 @@ class BackupAndGeminiExportTest {
         )
         assertTrue(jsonPrompt.contains("\"emotion\":\"Calm\""))
         assertTrue(jsonPrompt.contains("\"sleep_min\":460"))
+        assertTrue(jsonPrompt.contains("\"drinks_yesterday\":2"))
     }
 }

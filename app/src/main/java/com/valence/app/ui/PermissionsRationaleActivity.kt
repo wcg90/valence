@@ -47,7 +47,7 @@ class PermissionsRationaleActivity : ComponentActivity() {
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(
-                            text = "When you log an emotion, Valence optionally reads four read-only Health Connect signals and attaches them directly to that local check-in record:",
+                            text = "When you log an emotion, Valence optionally reads read-only Health Connect signals and attaches them directly to that local check-in record:",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -55,6 +55,7 @@ class PermissionsRationaleActivity : ComponentActivity() {
                         Text("• Heart Rate Variability (latest RMSSD in ms)", style = MaterialTheme.typography.bodySmall)
                         Text("• Resting Heart Rate (latest bpm)", style = MaterialTheme.typography.bodySmall)
                         Text("• Daily Steps (midnight to check-in time)", style = MaterialTheme.typography.bodySmall)
+                        Text("• Alcohol Consumption (day-of and prior-day drink counts on Android 17+)", style = MaterialTheme.typography.bodySmall)
                         Text(
                             text = "Your health context never leaves your device unless you explicitly export a backup JSON or share an analysis prompt.",
                             style = MaterialTheme.typography.bodySmall,

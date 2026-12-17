@@ -13,7 +13,9 @@ data class HealthContextEmbedded(
     @ColumnInfo(name = "sleep_duration_minutes") val sleepDurationMinutes: Int? = null,
     @ColumnInfo(name = "hrv_rmssd_ms") val hrvRmssdMs: Double? = null,
     @ColumnInfo(name = "resting_hr_bpm") val restingHrBpm: Int? = null,
-    @ColumnInfo(name = "steps_today") val stepsToday: Int? = null
+    @ColumnInfo(name = "steps_today") val stepsToday: Int? = null,
+    @ColumnInfo(name = "drinks_today") val drinksToday: Int? = null,
+    @ColumnInfo(name = "drinks_yesterday") val drinksYesterday: Int? = null
 )
 
 @Entity(
@@ -58,7 +60,9 @@ fun CheckInEntity.toDomain(): CheckIn = CheckIn(
         sleepDurationMinutes = healthContext.sleepDurationMinutes,
         hrvRmssdMs = healthContext.hrvRmssdMs,
         restingHrBpm = healthContext.restingHrBpm,
-        stepsToday = healthContext.stepsToday
+        stepsToday = healthContext.stepsToday,
+        drinksToday = healthContext.drinksToday,
+        drinksYesterday = healthContext.drinksYesterday
     )
 )
 
@@ -80,6 +84,8 @@ fun CheckIn.toEntity(): CheckInEntity = CheckInEntity(
         sleepDurationMinutes = healthContext.sleepDurationMinutes,
         hrvRmssdMs = healthContext.hrvRmssdMs,
         restingHrBpm = healthContext.restingHrBpm,
-        stepsToday = healthContext.stepsToday
+        stepsToday = healthContext.stepsToday,
+        drinksToday = healthContext.drinksToday,
+        drinksYesterday = healthContext.drinksYesterday
     )
 )

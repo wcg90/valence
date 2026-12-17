@@ -55,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +71,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.valence.app.data.health.HealthConnectAvailability
 import com.valence.app.data.health.HealthConnectManager
@@ -95,6 +99,17 @@ fun SettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshSystemStatuses()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var editingStartTime by remember { mutableStateOf(false) }
     var editingEndTime by remember { mutableStateOf(false) }
@@ -145,16 +160,9 @@ fun SettingsScreen(
             .background(AmoledBlack)
             .padding(horizontal = 16.dp)
     ) {
-        Text(
-            text = "Settings",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(top = 12.dp, bottom = 10.dp)
-        )
-
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(bottom = 28.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 1. Logging UX & Appearance
@@ -214,9 +222,10 @@ fun SettingsScreen(
             item(key = "health_connect") {
                 val hc = state.healthStatus
                 SettingsCard(title = "Health Connect") {
+                    val totalMetrics = if (hc.alcoholSupported) 5 else 4
                     val statusHeadline = when (hc.availability) {
                         HealthConnectAvailability.AVAILABLE -> when {
-                            hc.allGranted -> "Connected — all 4 metrics enabled"
+                            hc.allGranted -> "Connected — all $totalMetrics metrics enabled"
                             hc.anyGranted -> "Partially connected"
                             else -> "Available — permissions not granted"
                         }
@@ -239,6 +248,9 @@ fun SettingsScreen(
                         HealthPermissionBadge("HRV", hc.hrvGranted)
                         HealthPermissionBadge("Resting HR", hc.restingHrGranted)
                         HealthPermissionBadge("Steps", hc.stepsGranted)
+                        if (hc.alcoholSupported) {
+                            HealthPermissionBadge("Alcohol", hc.alcoholGranted)
+                        }
                     }
 
                     Row(
@@ -248,7 +260,7 @@ fun SettingsScreen(
                         Button(
                             onClick = {
                                 if (hc.availability == HealthConnectAvailability.AVAILABLE) {
-                                    healthPermissionLauncher.launch(HealthConnectManager.requiredPermissions)
+                                    healthPermissionLauncher.launch(HealthConnectManager.requiredPermissions())
                                 } else {
                                     val intent = Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)
                                     runCatching { context.startActivity(intent) }

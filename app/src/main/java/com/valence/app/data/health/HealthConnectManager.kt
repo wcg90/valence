@@ -1,6 +1,15 @@
 package com.valence.app.data.health
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.health.connect.HealthConnectException
+import android.health.connect.LocalTimeRangeFilter
+import android.health.connect.ReadRecordsRequestUsingFilters
+import android.health.connect.datatypes.AlcoholConsumptionRecord
+import android.os.Build
+import android.os.OutcomeReceiver
+import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
@@ -11,10 +20,16 @@ import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import com.valence.app.domain.model.HealthContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 enum class HealthConnectAvailability {
     AVAILABLE,
@@ -28,17 +43,31 @@ data class HealthConnectStatus(
     val sleepGranted: Boolean = false,
     val hrvGranted: Boolean = false,
     val restingHrGranted: Boolean = false,
-    val stepsGranted: Boolean = false
+    val stepsGranted: Boolean = false,
+    val alcoholSupported: Boolean = Build.VERSION.SDK_INT >= HealthConnectManager.MIN_ALCOHOL_API,
+    val alcoholGranted: Boolean = false
 ) {
     val allGranted: Boolean
-        get() = sleepGranted && hrvGranted && restingHrGranted && stepsGranted
+        get() = sleepGranted &&
+            hrvGranted &&
+            restingHrGranted &&
+            stepsGranted &&
+            (!alcoholSupported || alcoholGranted)
+
     val anyGranted: Boolean
-        get() = sleepGranted || hrvGranted || restingHrGranted || stepsGranted
+        get() = sleepGranted ||
+            hrvGranted ||
+            restingHrGranted ||
+            stepsGranted ||
+            (alcoholSupported && alcoholGranted)
 }
 
 class HealthConnectManager(private val context: Context) {
 
     companion object {
+        const val MIN_ALCOHOL_API = 37
+        const val READ_ALCOHOL_PERMISSION = "android.permission.health.READ_ALCOHOL_CONSUMPTION"
+
         val SLEEP_PERMISSION: String =
             HealthPermission.getReadPermission(SleepSessionRecord::class)
         val HRV_PERMISSION: String =
@@ -48,12 +77,15 @@ class HealthConnectManager(private val context: Context) {
         val STEPS_PERMISSION: String =
             HealthPermission.getReadPermission(StepsRecord::class)
 
-        val requiredPermissions: Set<String> = setOf(
-            SLEEP_PERMISSION,
-            HRV_PERMISSION,
-            RESTING_HR_PERMISSION,
-            STEPS_PERMISSION
-        )
+        fun requiredPermissions(): Set<String> = buildSet {
+            add(SLEEP_PERMISSION)
+            add(HRV_PERMISSION)
+            add(RESTING_HR_PERMISSION)
+            add(STEPS_PERMISSION)
+            if (Build.VERSION.SDK_INT >= MIN_ALCOHOL_API) {
+                add(READ_ALCOHOL_PERMISSION)
+            }
+        }
     }
 
     fun getAvailability(): HealthConnectAvailability {
@@ -73,12 +105,29 @@ class HealthConnectManager(private val context: Context) {
         }
     }
 
+    private fun isAlcoholPermissionGranted(grantedSet: Set<String>): Boolean {
+        if (Build.VERSION.SDK_INT < MIN_ALCOHOL_API) return false
+        return READ_ALCOHOL_PERMISSION in grantedSet ||
+            ContextCompat.checkSelfPermission(
+                context,
+                READ_ALCOHOL_PERMISSION
+            ) == PackageManager.PERMISSION_GRANTED
+    }
+
     suspend fun getStatus(): HealthConnectStatus {
         val availability = getAvailability()
+        val alcoholSupported = Build.VERSION.SDK_INT >= MIN_ALCOHOL_API
         if (availability != HealthConnectAvailability.AVAILABLE) {
-            return HealthConnectStatus(availability = availability)
+            return HealthConnectStatus(
+                availability = availability,
+                alcoholSupported = alcoholSupported
+            )
         }
-        val client = getClientOrNull() ?: return HealthConnectStatus(availability = HealthConnectAvailability.UNAVAILABLE)
+        val client = getClientOrNull()
+            ?: return HealthConnectStatus(
+                availability = HealthConnectAvailability.UNAVAILABLE,
+                alcoholSupported = alcoholSupported
+            )
         val granted = runCatching {
             client.permissionController.getGrantedPermissions()
         }.getOrDefault(emptySet())
@@ -89,7 +138,9 @@ class HealthConnectManager(private val context: Context) {
             sleepGranted = SLEEP_PERMISSION in granted,
             hrvGranted = HRV_PERMISSION in granted,
             restingHrGranted = RESTING_HR_PERMISSION in granted,
-            stepsGranted = STEPS_PERMISSION in granted
+            stepsGranted = STEPS_PERMISSION in granted,
+            alcoholSupported = alcoholSupported,
+            alcoholGranted = isAlcoholPermissionGranted(granted)
         )
     }
 
@@ -99,7 +150,8 @@ class HealthConnectManager(private val context: Context) {
             client.permissionController.getGrantedPermissions()
         }.getOrDefault(emptySet())
 
-        if (granted.isEmpty()) return HealthContext()
+        val alcoholGranted = isAlcoholPermissionGranted(granted)
+        if (granted.isEmpty() && !alcoholGranted) return HealthContext()
 
         val sleepMinutes = if (SLEEP_PERMISSION in granted) {
             readLatestSleepMinutes(client, checkInInstant)
@@ -117,11 +169,21 @@ class HealthConnectManager(private val context: Context) {
             readStepsToday(client, checkInInstant)
         } else null
 
+        val (drinksToday, drinksYesterday) = if (
+            Build.VERSION.SDK_INT >= MIN_ALCOHOL_API && alcoholGranted
+        ) {
+            readDrinksTodayAndYesterday(checkInInstant)
+        } else {
+            null to null
+        }
+
         return HealthContext(
             sleepDurationMinutes = sleepMinutes,
             hrvRmssdMs = hrvMs,
             restingHrBpm = restingHr,
-            stepsToday = stepsToday
+            stepsToday = stepsToday,
+            drinksToday = drinksToday,
+            drinksYesterday = drinksYesterday
         )
     }
 
@@ -188,4 +250,82 @@ class HealthConnectManager(private val context: Context) {
         )
         aggregate[StepsRecord.COUNT_TOTAL]?.toInt()
     }.getOrNull()
+
+    @RequiresApi(MIN_ALCOHOL_API)
+    private suspend fun readDrinksTodayAndYesterday(
+        checkInInstant: Instant
+    ): Pair<Int?, Int?> = runCatching {
+        val platformManager = context.getSystemService(android.health.connect.HealthConnectManager::class.java)
+            ?: return@runCatching (null to null)
+
+        val zone = ZoneId.systemDefault()
+        val today = checkInInstant.atZone(zone).toLocalDate()
+        val yesterday = today.minusDays(1)
+        val timeFilter = LocalTimeRangeFilter.Builder()
+            .setStartTime(yesterday.atStartOfDay())
+            .setEndTime(today.plusDays(1).atStartOfDay())
+            .build()
+
+        val executor = Dispatchers.IO.asExecutor()
+        val records = ArrayList<AlcoholConsumptionRecord>()
+        var pageToken: Long? = null
+        var pages = 0
+        while (pages < 20) {
+            val reqBuilder = ReadRecordsRequestUsingFilters.Builder(AlcoholConsumptionRecord::class.java)
+                .setTimeRangeFilter(timeFilter)
+                .setPageSize(500)
+            if (pageToken == null) {
+                reqBuilder.setAscending(true)
+            } else {
+                reqBuilder.setPageToken(pageToken)
+            }
+            val response = awaitPlatformOutcome { receiver ->
+                platformManager.readRecords(reqBuilder.build(), executor, receiver)
+            }
+            records.addAll(response.records)
+            pages += 1
+            val next = response.nextPageToken
+            if (next <= 0L || next == pageToken) break
+            pageToken = next
+        }
+
+        var todayCount = 0
+        var yesterdayCount = 0
+        for (record in records) {
+            val recordDate: LocalDate? = resolveAlcoholRecordDate(record, zone)
+            when (recordDate) {
+                today -> todayCount += 1
+                yesterday -> yesterdayCount += 1
+            }
+        }
+        todayCount to yesterdayCount
+    }.getOrDefault(null to null)
+
+    @RequiresApi(MIN_ALCOHOL_API)
+    private fun resolveAlcoholRecordDate(
+        record: AlcoholConsumptionRecord,
+        zone: ZoneId
+    ): LocalDate? {
+        if (record.temporalType == AlcoholConsumptionRecord.RECORD_TEMPORAL_TYPE_LOCAL_DATE) {
+            return runCatching { record.date }.getOrNull()
+        }
+        return runCatching { record.date }.getOrNull()
+            ?: runCatching { record.startTime.atZone(zone).toLocalDate() }.getOrNull()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private suspend fun <T> awaitPlatformOutcome(
+        block: (OutcomeReceiver<T, HealthConnectException>) -> Unit
+    ): T = suspendCancellableCoroutine { continuation ->
+        val receiver = object : OutcomeReceiver<T, HealthConnectException> {
+            override fun onResult(result: T) {
+                if (continuation.isActive) continuation.resume(result)
+            }
+
+            override fun onError(error: HealthConnectException) {
+                if (continuation.isActive) continuation.resumeWithException(error)
+            }
+        }
+        block(receiver)
+    }
 }

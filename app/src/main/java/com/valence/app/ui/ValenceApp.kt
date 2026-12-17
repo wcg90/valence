@@ -4,18 +4,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -35,9 +42,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.valence.app.ValenceAppContainer
+import com.valence.app.data.preferences.PickerMode
 import com.valence.app.data.preferences.UserSettings
 import com.valence.app.domain.model.CheckIn
 import com.valence.app.ui.components.CheckInContextSheet
+import com.valence.app.ui.components.GeminiExportDialog
 import com.valence.app.ui.history.HistoryScreen
 import com.valence.app.ui.history.HistoryViewModel
 import com.valence.app.ui.log.LogScreen
@@ -52,17 +61,19 @@ import com.valence.app.ui.trends.TrendsScreen
 import com.valence.app.ui.trends.TrendsViewModel
 import kotlinx.coroutines.launch
 
-enum class ValenceRoute(
+private const val SETTINGS_ROUTE = "settings"
+
+enum class ValenceTab(
     val route: String,
     val label: String,
     val icon: ImageVector
 ) {
     LOG("log", "Log", Icons.Outlined.GridView),
     TRENDS("trends", "Trends", Icons.Outlined.Insights),
-    HISTORY("history", "History", Icons.Outlined.History),
-    SETTINGS("settings", "Settings", Icons.Outlined.Settings)
+    HISTORY("history", "History", Icons.Outlined.History)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ValenceApp(
     container: ValenceAppContainer,
@@ -72,14 +83,45 @@ fun ValenceApp(
         .collectAsStateWithLifecycle(initialValue = UserSettings())
     val allTags by container.checkInRepository.customTagsFlow
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val allCheckIns by container.checkInRepository.allCheckInsFlow
+        .collectAsStateWithLifecycle(initialValue = emptyList())
 
     val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = navBackStackEntry?.destination
+    val currentRoute = currentDestination?.route
+    val isSettingsRoute = currentRoute == SETTINGS_ROUTE
+
     val scope = rememberCoroutineScope()
     var editingCheckIn by remember { mutableStateOf<CheckIn?>(null) }
+    var showGeminiExportDialog by remember { mutableStateOf(false) }
+
+    val logViewModel: LogViewModel = viewModel(
+        factory = LogViewModel.factory(
+            checkInRepository = container.checkInRepository,
+            settingsRepository = container.settingsRepository
+        )
+    )
+    val trendsViewModel: TrendsViewModel = viewModel(
+        factory = TrendsViewModel.factory(
+            checkInRepository = container.checkInRepository
+        )
+    )
+    val historyViewModel: HistoryViewModel = viewModel(
+        factory = HistoryViewModel.factory(
+            checkInRepository = container.checkInRepository
+        )
+    )
+
+    val openSettings = {
+        navController.navigate(SETTINGS_ROUTE) {
+            launchSingleTop = true
+        }
+    }
 
     LaunchedEffect(openLogSignal) {
         if (openLogSignal > 0) {
-            navController.navigate(ValenceRoute.LOG.route) {
+            navController.navigate(ValenceTab.LOG.route) {
                 popUpTo(navController.graph.findStartDestination().id) {
                     saveState = true
                 }
@@ -89,43 +131,102 @@ fun ValenceApp(
         }
     }
 
+    val topBarTitle = when (currentRoute) {
+        ValenceTab.LOG.route -> "Valence"
+        ValenceTab.TRENDS.route -> "Trends"
+        ValenceTab.HISTORY.route -> "History"
+        SETTINGS_ROUTE -> "Settings"
+        else -> "Valence"
+    }
+
     ValenceTheme(useDynamicColor = settings.useDynamicColor) {
         Scaffold(
             containerColor = AmoledBlack,
-            bottomBar = {
-                val navBackStackEntry by navController.currentBackStackEntryAsState()
-                val currentDestination = navBackStackEntry?.destination
-                Column {
-                    HorizontalDivider(thickness = 1.dp, color = AmoledBorder)
-                    NavigationBar(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = topBarTitle,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = AmoledBlack,
-                        tonalElevation = 0.dp
-                    ) {
-                        ValenceRoute.entries.forEach { dest ->
-                            val selected = currentDestination?.hierarchy?.any { it.route == dest.route } == true
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    navController.navigate(dest.route) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
-                                icon = {
-                                    Icon(imageVector = dest.icon, contentDescription = dest.label)
-                                },
-                                label = { Text(dest.label) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.onSurface,
-                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    indicatorColor = AmoledSurfaceHigh,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        scrolledContainerColor = AmoledBlack,
+                        titleContentColor = MaterialTheme.colorScheme.onBackground,
+                        navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                        actionIconContentColor = MaterialTheme.colorScheme.onBackground
+                    ),
+                    navigationIcon = {
+                        if (isSettingsRoute) {
+                            IconButton(onClick = { navController.popBackStack() }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back"
                                 )
-                            )
+                            }
+                        }
+                    },
+                    actions = {
+                        if (currentRoute == ValenceTab.LOG.route) {
+                            IconButton(onClick = { logViewModel.togglePickerMode() }) {
+                                Icon(
+                                    imageVector = if (settings.pickerMode == PickerMode.UNIFIED_GRID) {
+                                        Icons.Outlined.GridView
+                                    } else {
+                                        Icons.Outlined.GridOn
+                                    },
+                                    contentDescription = "Switch grid mode"
+                                )
+                            }
+                        }
+                        if (!isSettingsRoute) {
+                            IconButton(onClick = openSettings) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Settings,
+                                    contentDescription = "Settings"
+                                )
+                            }
+                        }
+                    }
+                )
+            },
+            bottomBar = {
+                if (!isSettingsRoute) {
+                    Column {
+                        HorizontalDivider(thickness = 1.dp, color = AmoledBorder)
+                        NavigationBar(
+                            containerColor = AmoledBlack,
+                            tonalElevation = 0.dp
+                        ) {
+                            ValenceTab.entries.forEach { tab ->
+                                val selected = currentDestination?.hierarchy?.any {
+                                    it.route == tab.route
+                                } == true
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = {
+                                        navController.navigate(tab.route) {
+                                            popUpTo(navController.graph.findStartDestination().id) {
+                                                saveState = true
+                                            }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    },
+                                    icon = {
+                                        Icon(imageVector = tab.icon, contentDescription = tab.label)
+                                    },
+                                    label = { Text(tab.label) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        indicatorColor = AmoledSurfaceHigh,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                )
+                            }
                         }
                     }
                 }
@@ -133,49 +234,34 @@ fun ValenceApp(
         ) { innerPadding ->
             NavHost(
                 navController = navController,
-                startDestination = ValenceRoute.LOG.route,
+                startDestination = ValenceTab.LOG.route,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                composable(ValenceRoute.LOG.route) {
-                    val vm: LogViewModel = viewModel(
-                        factory = LogViewModel.factory(
-                            checkInRepository = container.checkInRepository,
-                            settingsRepository = container.settingsRepository
-                        )
-                    )
+                composable(ValenceTab.LOG.route) {
                     LogScreen(
-                        viewModel = vm,
+                        viewModel = logViewModel,
                         onOpenContextEditor = { checkIn -> editingCheckIn = checkIn }
                     )
                 }
 
-                composable(ValenceRoute.TRENDS.route) {
-                    val vm: TrendsViewModel = viewModel(
-                        factory = TrendsViewModel.factory(
-                            checkInRepository = container.checkInRepository
-                        )
-                    )
+                composable(ValenceTab.TRENDS.route) {
                     TrendsScreen(
-                        viewModel = vm,
-                        onEditCheckIn = { checkIn -> editingCheckIn = checkIn }
+                        viewModel = trendsViewModel,
+                        onEditCheckIn = { checkIn -> editingCheckIn = checkIn },
+                        onOpenGeminiExport = { showGeminiExportDialog = true }
                     )
                 }
 
-                composable(ValenceRoute.HISTORY.route) {
-                    val vm: HistoryViewModel = viewModel(
-                        factory = HistoryViewModel.factory(
-                            checkInRepository = container.checkInRepository
-                        )
-                    )
+                composable(ValenceTab.HISTORY.route) {
                     HistoryScreen(
-                        viewModel = vm,
+                        viewModel = historyViewModel,
                         onEditCheckIn = { checkIn -> editingCheckIn = checkIn }
                     )
                 }
 
-                composable(ValenceRoute.SETTINGS.route) {
+                composable(SETTINGS_ROUTE) {
                     val vm: SettingsViewModel = viewModel(
                         factory = SettingsViewModel.factory(
                             settingsRepository = container.settingsRepository,
@@ -215,6 +301,15 @@ fun ValenceApp(
                         editingCheckIn = null
                     }
                 }
+            )
+        }
+
+        if (showGeminiExportDialog) {
+            val trendsState by trendsViewModel.uiState.collectAsStateWithLifecycle()
+            GeminiExportDialog(
+                allCheckIns = allCheckIns,
+                initialRange = trendsState.selectedRange,
+                onDismiss = { showGeminiExportDialog = false }
             )
         }
     }

@@ -61,25 +61,6 @@ fun HistoryScreen(
             .background(AmoledBlack)
             .padding(horizontal = 16.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "History",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "${state.totalCount} check-ins",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
         if (state.groups.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -256,6 +237,15 @@ fun CheckInHistoryCard(
                         }
                         checkIn.healthContext.stepsToday?.let { steps ->
                             HealthMetricPill("%,d steps".format(steps))
+                        }
+                        val drinksToday = checkIn.healthContext.drinksToday
+                        val drinksYesterday = checkIn.healthContext.drinksYesterday
+                        if (drinksToday != null || drinksYesterday != null) {
+                            val parts = buildList {
+                                drinksToday?.let { add("$it today") }
+                                drinksYesterday?.let { add("$it prev day") }
+                            }
+                            HealthMetricPill("Drinks: ${parts.joinToString(" · ")}")
                         }
                     }
                 }

@@ -14,7 +14,9 @@ data class BackupHealthContext(
     @SerialName("sleep_duration_minutes") val sleepDurationMinutes: Int? = null,
     @SerialName("hrv_rmssd_ms") val hrvRmssdMs: Double? = null,
     @SerialName("resting_hr_bpm") val restingHrBpm: Int? = null,
-    @SerialName("steps_today") val stepsToday: Int? = null
+    @SerialName("steps_today") val stepsToday: Int? = null,
+    @SerialName("drinks_today") val drinksToday: Int? = null,
+    @SerialName("drinks_yesterday") val drinksYesterday: Int? = null
 )
 
 @Serializable
@@ -67,7 +69,9 @@ fun CheckIn.toBackupCheckIn(): BackupCheckIn = BackupCheckIn(
         sleepDurationMinutes = healthContext.sleepDurationMinutes,
         hrvRmssdMs = healthContext.hrvRmssdMs,
         restingHrBpm = healthContext.restingHrBpm,
-        stepsToday = healthContext.stepsToday
+        stepsToday = healthContext.stepsToday,
+        drinksToday = healthContext.drinksToday,
+        drinksYesterday = healthContext.drinksYesterday
     )
 )
 
@@ -92,7 +96,9 @@ fun BackupCheckIn.toDomainOrNull(): CheckIn? {
             sleepDurationMinutes = healthContext.sleepDurationMinutes,
             hrvRmssdMs = healthContext.hrvRmssdMs,
             restingHrBpm = healthContext.restingHrBpm,
-            stepsToday = healthContext.stepsToday
+            stepsToday = healthContext.stepsToday,
+            drinksToday = healthContext.drinksToday,
+            drinksYesterday = healthContext.drinksYesterday
         )
     )
 }

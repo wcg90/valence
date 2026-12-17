@@ -39,7 +39,9 @@ interface CheckInDao {
         SET hc_sleep_duration_minutes = :sleepMinutes,
             hc_hrv_rmssd_ms = :hrvMs,
             hc_resting_hr_bpm = :restingHrBpm,
-            hc_steps_today = :stepsToday
+            hc_steps_today = :stepsToday,
+            hc_drinks_today = :drinksToday,
+            hc_drinks_yesterday = :drinksYesterday
         WHERE id = :id
         """
     )
@@ -48,7 +50,9 @@ interface CheckInDao {
         sleepMinutes: Int?,
         hrvMs: Double?,
         restingHrBpm: Int?,
-        stepsToday: Int?
+        stepsToday: Int?,
+        drinksToday: Int?,
+        drinksYesterday: Int?
     )
 
     @Query("DELETE FROM check_ins WHERE id = :id")

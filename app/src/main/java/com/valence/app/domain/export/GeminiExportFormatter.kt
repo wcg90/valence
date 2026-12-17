@@ -34,7 +34,9 @@ private data class GeminiCheckInRow(
     @SerialName("sleep_min") val sleepDurationMinutes: Int? = null,
     @SerialName("hrv_ms") val hrvRmssdMs: Double? = null,
     @SerialName("rhr_bpm") val restingHrBpm: Int? = null,
-    @SerialName("steps_today") val stepsToday: Int? = null
+    @SerialName("steps_today") val stepsToday: Int? = null,
+    @SerialName("drinks_today") val drinksToday: Int? = null,
+    @SerialName("drinks_yesterday") val drinksYesterday: Int? = null
 )
 
 object GeminiExportFormatter {
@@ -64,7 +66,7 @@ object GeminiExportFormatter {
         sb.appendLine("Please identify:")
         sb.appendLine("1. Key mood triggers across Who, Where, Activity tags and notes.")
         sb.appendLine("2. Time-of-day and day-of-week patterns in Energy and Pleasantness.")
-        sb.appendLine("3. Correlations between sleep duration, HRV (RMSSD ms), resting HR, daily steps, and mood quadrants.")
+        sb.appendLine("3. Correlations between sleep duration, HRV (RMSSD ms), resting HR, daily steps, alcohol (day-of and prior-day drinks), and mood quadrants.")
         sb.appendLine("4. Actionable, concrete observations grounded in the numbers.")
         sb.appendLine()
         sb.appendLine("## Summary (${sorted.size} check-ins)")
@@ -95,7 +97,7 @@ object GeminiExportFormatter {
             GeminiExportFormat.CSV -> {
                 sb.appendLine("```csv")
                 sb.appendLine(
-                    "logical_date,local_time,tz,emotion,quadrant,P,E,who,where,activity,sleep_min,hrv_ms,rhr_bpm,steps,note"
+                    "logical_date,local_time,tz,emotion,quadrant,P,E,who,where,activity,sleep_min,hrv_ms,rhr_bpm,steps,drinks_today,drinks_yesterday,note"
                 )
                 for (c in sorted) {
                     val row = listOf(
@@ -113,6 +115,8 @@ object GeminiExportFormatter {
                         c.healthContext.hrvRmssdMs?.let { String.format(Locale.US, "%.1f", it) } ?: "",
                         c.healthContext.restingHrBpm?.toString() ?: "",
                         c.healthContext.stepsToday?.toString() ?: "",
+                        c.healthContext.drinksToday?.toString() ?: "",
+                        c.healthContext.drinksYesterday?.toString() ?: "",
                         csvEscape(c.note.orEmpty().replace('\n', ' '))
                     ).joinToString(",")
                     sb.appendLine(row)
@@ -138,7 +142,9 @@ object GeminiExportFormatter {
                         sleepDurationMinutes = c.healthContext.sleepDurationMinutes,
                         hrvRmssdMs = c.healthContext.hrvRmssdMs,
                         restingHrBpm = c.healthContext.restingHrBpm,
-                        stepsToday = c.healthContext.stepsToday
+                        stepsToday = c.healthContext.stepsToday,
+                        drinksToday = c.healthContext.drinksToday,
+                        drinksYesterday = c.healthContext.drinksYesterday
                     )
                 }
                 sb.appendLine("```json")

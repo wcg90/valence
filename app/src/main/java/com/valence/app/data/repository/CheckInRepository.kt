@@ -79,7 +79,9 @@ class CheckInRepository(
                     sleepMinutes = snapshot.sleepDurationMinutes,
                     hrvMs = snapshot.hrvRmssdMs,
                     restingHrBpm = snapshot.restingHrBpm,
-                    stepsToday = snapshot.stepsToday
+                    stepsToday = snapshot.stepsToday,
+                    drinksToday = snapshot.drinksToday,
+                    drinksYesterday = snapshot.drinksYesterday
                 )
             }
         }

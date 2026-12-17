@@ -31,8 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.GridOn
-import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -94,61 +92,8 @@ fun LogScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
-            // Minimal Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Valence",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Surface(
-                        color = AmoledSurface,
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.border(1.dp, AmoledBorder, RoundedCornerShape(999.dp))
-                    ) {
-                        Text(
-                            text = "${state.todayCount} today",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = { viewModel.togglePickerMode() },
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(AmoledSurface)
-                        .size(38.dp)
-                ) {
-                    Icon(
-                        imageVector = if (state.pickerMode == PickerMode.UNIFIED_GRID) {
-                            Icons.Outlined.GridView
-                        } else {
-                            Icons.Outlined.GridOn
-                        },
-                        contentDescription = "Switch grid mode",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(6.dp))
-
             when (state.pickerMode) {
                 PickerMode.UNIFIED_GRID -> {
                     UnifiedMoodMeterGrid(

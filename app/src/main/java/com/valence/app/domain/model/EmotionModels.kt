@@ -35,13 +35,17 @@ data class HealthContext(
     val sleepDurationMinutes: Int? = null,
     val hrvRmssdMs: Double? = null,
     val restingHrBpm: Int? = null,
-    val stepsToday: Int? = null
+    val stepsToday: Int? = null,
+    val drinksToday: Int? = null,
+    val drinksYesterday: Int? = null
 ) {
     val hasAnyMetric: Boolean
         get() = sleepDurationMinutes != null ||
             hrvRmssdMs != null ||
             restingHrBpm != null ||
-            stepsToday != null
+            stepsToday != null ||
+            drinksToday != null ||
+            drinksYesterday != null
 }
 
 data class CheckIn(

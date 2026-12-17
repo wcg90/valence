@@ -63,7 +63,6 @@ import com.valence.app.domain.analytics.TagCorrelation
 import com.valence.app.domain.analytics.TimeOfDayStats
 import com.valence.app.domain.model.CheckIn
 import com.valence.app.domain.model.Quadrant
-import com.valence.app.ui.components.GeminiExportDialog
 import com.valence.app.ui.history.CheckInHistoryCard
 import com.valence.app.ui.theme.AmoledBlack
 import com.valence.app.ui.theme.AmoledBorder
@@ -82,10 +81,10 @@ import java.util.Locale
 fun TrendsScreen(
     viewModel: TrendsViewModel,
     onEditCheckIn: (CheckIn) -> Unit,
+    onOpenGeminiExport: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var showGeminiDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -93,50 +92,41 @@ fun TrendsScreen(
             .background(AmoledBlack)
             .padding(horizontal = 16.dp)
     ) {
+        // Date Range Selector + Gemini Export
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 12.dp, bottom = 6.dp),
+                .padding(top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "Trends",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                DateRangeOption.entries.forEach { range ->
+                    val selected = state.selectedRange == range
+                    FilterChip(
+                        selected = selected,
+                        onClick = { viewModel.selectRange(range) },
+                        label = { Text(range.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    )
+                }
+            }
 
             OutlinedButton(
-                onClick = { showGeminiDialog = true },
+                onClick = onOpenGeminiExport,
                 enabled = state.allCheckIns.isNotEmpty(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.AutoAwesome,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp)
                 )
-                Spacer(Modifier.width(6.dp))
-                Text("Analyze in Gemini", style = MaterialTheme.typography.labelMedium)
-            }
-        }
-
-        // Date Range Selector
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            DateRangeOption.entries.forEach { range ->
-                val selected = state.selectedRange == range
-                FilterChip(
-                    selected = selected,
-                    onClick = { viewModel.selectRange(range) },
-                    label = { Text(range.label) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                )
+                Spacer(Modifier.width(4.dp))
+                Text("Gemini", style = MaterialTheme.typography.labelMedium)
             }
         }
 
@@ -212,14 +202,6 @@ fun TrendsScreen(
                 }
             }
         }
-    }
-
-    if (showGeminiDialog) {
-        GeminiExportDialog(
-            allCheckIns = state.allCheckIns,
-            initialRange = state.selectedRange,
-            onDismiss = { showGeminiDialog = false }
-        )
     }
 }
 
