@@ -5,6 +5,7 @@ import com.valence.app.data.backup.ValenceBackupPayload
 import com.valence.app.data.backup.toDomainOrNull
 import com.valence.app.data.health.HealthConnectManager
 import com.valence.app.data.local.CustomTagEntity
+import com.valence.app.data.local.HealthContextEmbedded
 import com.valence.app.data.local.ValenceDatabase
 import com.valence.app.data.local.toDomain
 import com.valence.app.data.local.toEntity
@@ -66,25 +67,7 @@ class CheckInRepository(
         )
         checkInDao.upsert(checkIn.toEntity())
         settingsRepository.markBackupDirty()
-
-        // Capture Health Connect metrics asynchronously without blocking the logging flow.
-        appScope.launch(Dispatchers.IO) {
-            val snapshot = runCatching {
-                healthConnectManager.captureSnapshot(instant)
-            }.getOrNull() ?: return@launch
-
-            if (snapshot.hasAnyMetric) {
-                checkInDao.updateHealthContext(
-                    id = checkIn.id,
-                    sleepMinutes = snapshot.sleepDurationMinutes,
-                    hrvMs = snapshot.hrvRmssdMs,
-                    restingHrBpm = snapshot.restingHrBpm,
-                    stepsToday = snapshot.stepsToday,
-                    drinksToday = snapshot.drinksToday,
-                    drinksYesterday = snapshot.drinksYesterday
-                )
-            }
-        }
+        launchHealthContextCapture(checkIn.id, instant)
         return checkIn
     }
 
@@ -100,6 +83,9 @@ class CheckInRepository(
         val existing = checkInDao.getById(id) ?: return
         val zoned = Instant.ofEpochMilli(timestampMillis).atZone(ZoneId.systemDefault())
         val cleanedNote = note?.trim()?.takeIf { it.isNotEmpty() }
+        val timestampChangedSignificantly =
+            kotlin.math.abs(timestampMillis - existing.epochMillis) > 5 * 60_000L
+
         val updated = existing.copy(
             timestampUtc = zoned.toInstant().toString(),
             timezoneOffset = formatZoneOffset(zoned),
@@ -112,10 +98,40 @@ class CheckInRepository(
             tagsWho = tagsWho.distinct(),
             tagsWhere = tagsWhere.distinct(),
             tagsActivity = tagsActivity.distinct(),
-            note = cleanedNote
+            note = cleanedNote,
+            healthContext = if (timestampChangedSignificantly) {
+                HealthContextEmbedded()
+            } else {
+                existing.healthContext
+            }
         )
         checkInDao.upsert(updated)
         settingsRepository.markBackupDirty()
+        if (timestampChangedSignificantly) {
+            launchHealthContextCapture(id, zoned.toInstant())
+        }
+    }
+
+    private fun launchHealthContextCapture(checkInId: String, instant: Instant) {
+        // Capture Health Connect metrics asynchronously without blocking the logging/editing flow.
+        appScope.launch(Dispatchers.IO) {
+            val snapshot = runCatching {
+                healthConnectManager.captureSnapshot(instant)
+            }.getOrNull() ?: return@launch
+
+            if (snapshot.hasAnyMetric) {
+                checkInDao.updateHealthContext(
+                    id = checkInId,
+                    sleepMinutes = snapshot.sleepDurationMinutes,
+                    hrvMs = snapshot.hrvRmssdMs,
+                    restingHrBpm = snapshot.restingHrBpm,
+                    stepsToday = snapshot.stepsToday,
+                    drinksToday = snapshot.drinksToday,
+                    drinksYesterday = snapshot.drinksYesterday
+                )
+                settingsRepository.markBackupDirty()
+            }
+        }
     }
 
     suspend fun deleteCheckIn(id: String) {
@@ -142,11 +158,18 @@ class CheckInRepository(
         return false
     }
 
-    suspend fun renameCustomTag(id: Long, newName: String) {
+    suspend fun renameCustomTag(id: Long, newName: String): Boolean {
         val trimmed = newName.trim()
-        if (trimmed.isEmpty()) return
-        customTagDao.updateName(id, trimmed)
-        settingsRepository.markBackupDirty()
+        if (trimmed.isEmpty()) return false
+        return runCatching {
+            customTagDao.updateName(id, trimmed)
+        }.fold(
+            onSuccess = {
+                settingsRepository.markBackupDirty()
+                true
+            },
+            onFailure = { false }
+        )
     }
 
     suspend fun deleteCustomTag(id: Long) {

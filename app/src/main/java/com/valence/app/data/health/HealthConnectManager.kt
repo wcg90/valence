@@ -192,6 +192,23 @@ class HealthConnectManager(private val context: Context) {
         checkInInstant: Instant
     ): Int? = runCatching {
         val start = checkInInstant.minus(24, ChronoUnit.HOURS)
+        val aggregatedMinutes = runCatching {
+            val aggregate = client.aggregate(
+                AggregateRequest(
+                    metrics = setOf(SleepSessionRecord.SLEEP_DURATION_TOTAL),
+                    timeRangeFilter = TimeRangeFilter.between(start, checkInInstant)
+                )
+            )
+            aggregate[SleepSessionRecord.SLEEP_DURATION_TOTAL]
+                ?.toMinutes()
+                ?.toInt()
+                ?.takeIf { it > 0 }
+        }.getOrNull()
+
+        if (aggregatedMinutes != null) {
+            return@runCatching aggregatedMinutes
+        }
+
         val response = client.readRecords(
             ReadRecordsRequest(
                 recordType = SleepSessionRecord::class,

@@ -36,12 +36,23 @@ class NudgeScheduler(
         }
     }
 
-    suspend fun rescheduleAll() {
-        val settings = settingsRepository.getSnapshot()
-        cancelAllNudgeAlarms()
+    suspend fun rescheduleIfNeeded() = rescheduleAll(force = false)
 
-        if (settings.nudgesEnabled) {
-            val today = LocalDate.now()
+    suspend fun rescheduleAll(force: Boolean = true) {
+        val settings = settingsRepository.getSnapshot()
+        val today = LocalDate.now()
+        val todayIso = today.toString()
+
+        if (!settings.nudgesEnabled) {
+            cancelAllNudgeAlarms()
+            cancelMidnightRescheduler()
+            settingsRepository.setScheduledNudgesSummary("")
+            settingsRepository.setLastScheduledNudgeDate(null)
+        } else if (!force && settings.lastScheduledNudgeDate == todayIso) {
+            // Avoid re-rolling today's randomized nudges on routine cold starts.
+            scheduleMidnightRescheduler()
+        } else {
+            cancelAllNudgeAlarms()
             val nowTime = LocalTime.now()
             val plannedTimes = NudgeSchedulePlanner.planForDate(
                 date = today,
@@ -71,10 +82,8 @@ class NudgeScheduler(
                 "Today: " + plannedTimes.joinToString(", ") { it.format(TIME_FORMAT) }
             }
             settingsRepository.setScheduledNudgesSummary(summary)
+            settingsRepository.setLastScheduledNudgeDate(todayIso)
             scheduleMidnightRescheduler()
-        } else {
-            cancelMidnightRescheduler()
-            settingsRepository.setScheduledNudgesSummary("")
         }
 
         if (settings.backupTreeUri != null) {

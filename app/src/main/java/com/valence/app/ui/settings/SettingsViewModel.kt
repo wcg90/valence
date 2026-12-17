@@ -153,7 +153,10 @@ class SettingsViewModel(
 
     fun renameCustomTag(id: Long, newName: String) {
         viewModelScope.launch {
-            checkInRepository.renameCustomTag(id, newName)
+            val renamed = checkInRepository.renameCustomTag(id, newName)
+            if (!renamed) {
+                transientMessage.value = "Tag could not be renamed (empty or duplicate)."
+            }
         }
     }
 

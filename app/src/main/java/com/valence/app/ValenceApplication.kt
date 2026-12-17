@@ -51,7 +51,7 @@ class ValenceApplication : Application() {
 
         appScope.launch {
             container.checkInRepository.ensureDefaultTagsSeeded()
-            container.nudgeScheduler.rescheduleAll()
+            container.nudgeScheduler.rescheduleIfNeeded()
         }
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {

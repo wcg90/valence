@@ -58,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -259,11 +260,17 @@ fun SettingsScreen(
                     ) {
                         Button(
                             onClick = {
-                                if (hc.availability == HealthConnectAvailability.AVAILABLE) {
+                                if (hc.availability == HealthConnectAvailability.AVAILABLE && !hc.allGranted) {
                                     healthPermissionLauncher.launch(HealthConnectManager.requiredPermissions())
                                 } else {
-                                    val intent = Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)
-                                    runCatching { context.startActivity(intent) }
+                                    val manageIntent = Intent("android.health.connect.action.MANAGE_HEALTH_PERMISSIONS").apply {
+                                        putExtra(Intent.EXTRA_PACKAGE_NAME, context.packageName)
+                                    }
+                                    val opened = runCatching { context.startActivity(manageIntent) }.isSuccess
+                                    if (!opened) {
+                                        val fallbackIntent = Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)
+                                        runCatching { context.startActivity(fallbackIntent) }
+                                    }
                                 }
                             },
                             enabled = hc.availability != HealthConnectAvailability.UNAVAILABLE,
@@ -333,20 +340,29 @@ fun SettingsScreen(
                     }
 
                     Column {
+                        var sliderCount by remember(s.nudgeDailyCount) {
+                            mutableFloatStateOf(s.nudgeDailyCount.toFloat())
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text("Daily nudges", style = MaterialTheme.typography.bodySmall)
                             Text(
-                                "${s.nudgeDailyCount} / day",
+                                "${sliderCount.roundToInt()} / day",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
                         Slider(
-                            value = s.nudgeDailyCount.toFloat(),
-                            onValueChange = { viewModel.setNudgeDailyCount(it.roundToInt()) },
+                            value = sliderCount,
+                            onValueChange = { sliderCount = it },
+                            onValueChangeFinished = {
+                                val rounded = sliderCount.roundToInt()
+                                if (rounded != s.nudgeDailyCount) {
+                                    viewModel.setNudgeDailyCount(rounded)
+                                }
+                            },
                             valueRange = 1f..6f,
                             steps = 4
                         )

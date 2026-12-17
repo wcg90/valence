@@ -32,6 +32,7 @@ data class UserSettings(
     val nudgeWeekdaysEnabled: Boolean = true,
     val nudgeWeekendsEnabled: Boolean = true,
     val scheduledNudgesSummary: String = "",
+    val lastScheduledNudgeDate: String? = null,
     val backupTreeUri: String? = null,
     val backupFolderName: String? = null,
     val rollingDailyBackupEnabled: Boolean = true,
@@ -64,6 +65,7 @@ class SettingsRepository(private val context: Context) {
         val NUDGE_WEEKDAYS = booleanPreferencesKey("nudge_weekdays")
         val NUDGE_WEEKENDS = booleanPreferencesKey("nudge_weekends")
         val SCHEDULED_NUDGES_SUMMARY = stringPreferencesKey("scheduled_nudges_summary")
+        val LAST_SCHEDULED_NUDGE_DATE = stringPreferencesKey("last_scheduled_nudge_date")
         val BACKUP_TREE_URI = stringPreferencesKey("backup_tree_uri")
         val BACKUP_FOLDER_NAME = stringPreferencesKey("backup_folder_name")
         val ROLLING_DAILY_BACKUP = booleanPreferencesKey("rolling_daily_backup")
@@ -87,6 +89,7 @@ class SettingsRepository(private val context: Context) {
             nudgeWeekdaysEnabled = prefs[Keys.NUDGE_WEEKDAYS] ?: true,
             nudgeWeekendsEnabled = prefs[Keys.NUDGE_WEEKENDS] ?: true,
             scheduledNudgesSummary = prefs[Keys.SCHEDULED_NUDGES_SUMMARY] ?: "",
+            lastScheduledNudgeDate = prefs[Keys.LAST_SCHEDULED_NUDGE_DATE],
             backupTreeUri = prefs[Keys.BACKUP_TREE_URI],
             backupFolderName = prefs[Keys.BACKUP_FOLDER_NAME],
             rollingDailyBackupEnabled = prefs[Keys.ROLLING_DAILY_BACKUP] ?: true,
@@ -123,6 +126,16 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setScheduledNudgesSummary(summary: String) {
         context.valenceDataStore.edit { it[Keys.SCHEDULED_NUDGES_SUMMARY] = summary }
+    }
+
+    suspend fun setLastScheduledNudgeDate(dateIso: String?) {
+        context.valenceDataStore.edit { prefs ->
+            if (dateIso == null) {
+                prefs.remove(Keys.LAST_SCHEDULED_NUDGE_DATE)
+            } else {
+                prefs[Keys.LAST_SCHEDULED_NUDGE_DATE] = dateIso
+            }
+        }
     }
 
     suspend fun setBackupFolder(uriString: String?, folderName: String?) {
