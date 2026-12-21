@@ -1,6 +1,8 @@
 package com.valence.app.ui.settings
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -8,9 +10,11 @@ import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,7 +39,7 @@ import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -76,6 +80,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.valence.app.data.backup.SafBackupManager
 import com.valence.app.data.health.HealthConnectAvailability
 import com.valence.app.data.health.HealthConnectManager
 import com.valence.app.data.preferences.PickerMode
@@ -91,6 +96,47 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
+
+private class CreatePersistableJsonDocumentContract : ActivityResultContract<String, Uri?>() {
+    override fun createIntent(context: Context, input: String): Intent {
+        return Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, input)
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
+        }
+    }
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? {
+        return if (resultCode == Activity.RESULT_OK) intent?.data else null
+    }
+}
+
+private class OpenPersistableJsonDocumentContract : ActivityResultContract<Unit, Uri?>() {
+    override fun createIntent(context: Context, input: Unit): Intent {
+        return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf("application/json", "text/plain", "application/octet-stream")
+            )
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
+        }
+    }
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? {
+        return if (resultCode == Activity.RESULT_OK) intent?.data else null
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -114,6 +160,7 @@ fun SettingsScreen(
 
     var editingStartTime by remember { mutableStateOf(false) }
     var editingEndTime by remember { mutableStateOf(false) }
+    var editingAutoBackupTime by remember { mutableStateOf(false) }
     var selectedTagCategory by remember { mutableStateOf(TagCategory.WHO) }
     var newTagName by remember { mutableStateOf("") }
     var tagToRename by remember { mutableStateOf<CustomTag?>(null) }
@@ -143,16 +190,28 @@ fun SettingsScreen(
         }
     }
 
-    val backupTreeLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
+    val createAutoBackupFileLauncher = rememberLauncherForActivityResult(
+        contract = CreatePersistableJsonDocumentContract()
     ) { uri: Uri? ->
-        viewModel.onBackupFolderSelected(uri)
+        viewModel.onAutoBackupFileSelected(uri)
     }
 
-    val restoreFileLauncher = rememberLauncherForActivityResult(
+    val linkAutoBackupFileLauncher = rememberLauncherForActivityResult(
+        contract = OpenPersistableJsonDocumentContract()
+    ) { uri: Uri? ->
+        viewModel.onAutoBackupFileSelected(uri)
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        viewModel.restoreFromFile(uri)
+        viewModel.importBackupFromUri(uri)
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        viewModel.exportBackupToUri(uri)
     }
 
     Column(
@@ -515,52 +574,54 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. Backups & Cross-App Export (SAF + Gemini)
+            // 5. Backups & Portability (Single-File Google Drive SAF + Manual Export/Import)
             item(key = "backups_export") {
                 val s = state.settings
                 SettingsCard(title = "Backups & Portability") {
                     Text(
-                        text = if (s.backupFolderName != null) {
-                            "Folder: ${s.backupFolderName}"
-                        } else {
-                            "No backup folder selected (supports Google Drive or local folder via SAF)"
-                        },
+                        text = "Export or restore your check-ins and custom tags as readable JSON.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-
-                    if (s.lastBackupUtc != null || s.lastBackupStatus != null) {
-                        val timeFormatted = s.lastBackupUtc?.let { formatUtcToLocal(it) }
-                        Text(
-                            text = listOfNotNull(s.lastBackupStatus, timeFormatted).joinToString(" • "),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedButton(
-                            onClick = { backupTreeLauncher.launch(null) },
+                        Button(
+                            onClick = {
+                                exportBackupLauncher.launch(SafBackupManager.defaultManualExportFilename())
+                            },
+                            enabled = !state.isBackupRunning,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (s.backupTreeUri == null) "Pick Folder" else "Change Folder")
+                            Text("Export Backup")
                         }
 
-                        Button(
-                            onClick = { viewModel.backupNow() },
-                            enabled = s.backupTreeUri != null && !state.isBackupRunning,
+                        OutlinedButton(
+                            onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                            enabled = !state.isBackupRunning,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Outlined.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (state.isBackupRunning) "Working..." else "Backup Now")
+                            Text("Import Backup")
                         }
                     }
+
+                    OutlinedButton(
+                        onClick = { showGeminiDialog = true },
+                        enabled = state.allCheckIns.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Analyze in Gemini")
+                    }
+
+                    HorizontalDivider(color = AmoledBorder)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -569,44 +630,133 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Rolling daily backup copies",
-                                style = MaterialTheme.typography.bodyMedium
+                                text = "Daily Auto-Backup (Google Drive)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = "Also writes valence_backup_YYYY-MM-DD.json",
+                                text = "Pick a file in Google Drive once — Valence updates it daily and Drive keeps 30-day version history.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        Spacer(Modifier.width(8.dp))
                         Switch(
-                            checked = s.rollingDailyBackupEnabled,
-                            onCheckedChange = { viewModel.setRollingDailyBackup(it) }
+                            checked = s.autoBackupEnabled && s.hasAutoBackupTarget,
+                            onCheckedChange = { enable ->
+                                if (enable && !s.hasAutoBackupTarget) {
+                                    createAutoBackupFileLauncher.launch(
+                                        SafBackupManager.DEFAULT_AUTO_BACKUP_FILENAME
+                                    )
+                                } else {
+                                    viewModel.setAutoBackupEnabled(enable)
+                                }
+                            }
                         )
                     }
 
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        OutlinedButton(
-                            onClick = { restoreFileLauncher.launch(arrayOf("application/json", "*/*")) },
-                            enabled = !state.isBackupRunning,
-                            modifier = Modifier.weight(1f)
+                        Text(
+                            text = "Backup File",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = s.autoBackupDisplayName ?: "Not selected",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Restore JSON")
+                            TextButton(
+                                onClick = {
+                                    createAutoBackupFileLauncher.launch(
+                                        SafBackupManager.DEFAULT_AUTO_BACKUP_FILENAME
+                                    )
+                                },
+                                enabled = !state.isBackupRunning
+                            ) {
+                                Text(if (s.hasAutoBackupTarget) "New File" else "Create New File")
+                            }
+                            TextButton(
+                                onClick = { linkAutoBackupFileLauncher.launch(Unit) },
+                                enabled = !state.isBackupRunning
+                            ) {
+                                Text("Link Existing")
+                            }
+                            if (s.hasAutoBackupTarget) {
+                                TextButton(
+                                    onClick = { viewModel.clearAutoBackupFile() },
+                                    enabled = !state.isBackupRunning
+                                ) {
+                                    Text("Clear")
+                                }
+                            }
                         }
+                    }
 
+                    val autoBackupActive = s.autoBackupEnabled && s.hasAutoBackupTarget
+                    val formattedAutoBackupTime = formatMinutes(s.autoBackupHour * 60 + s.autoBackupMinute)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = autoBackupActive) {
+                                editingAutoBackupTime = true
+                            }
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Backup Time",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (autoBackupActive) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                        Text(
+                            text = formattedAutoBackupTime,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (autoBackupActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+
+                    if (s.hasAutoBackupTarget) {
                         OutlinedButton(
-                            onClick = { showGeminiDialog = true },
-                            enabled = state.allCheckIns.isNotEmpty(),
-                            modifier = Modifier.weight(1f)
+                            onClick = { viewModel.runAutoBackupNow() },
+                            enabled = !state.isBackupRunning,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Analyze in Gemini")
+                            Text(if (state.isBackupRunning) "Saving..." else "Back Up Now")
                         }
+                    }
+
+                    s.lastAutoBackupError?.let { errorMsg ->
+                        Text(
+                            text = errorMsg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    } ?: s.lastAutoBackupAt?.let { backedUpAt ->
+                        Text(
+                            text = "Last auto-backup: ${formatEpochMillis(backedUpAt)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -663,6 +813,29 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { editingEndTime = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (editingAutoBackupTime) {
+        val pickerState = rememberTimePickerState(
+            initialHour = state.settings.autoBackupHour,
+            initialMinute = state.settings.autoBackupMinute
+        )
+        AlertDialog(
+            onDismissRequest = { editingAutoBackupTime = false },
+            title = { Text("Daily Auto-Backup Time") },
+            text = { TimePicker(state = pickerState) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.setAutoBackupTime(pickerState.hour, pickerState.minute)
+                        editingAutoBackupTime = false
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingAutoBackupTime = false }) { Text("Cancel") }
             }
         )
     }
@@ -770,10 +943,7 @@ private fun formatMinutes(totalMinutes: Int): String {
     return time.format(DateTimeFormatter.ofPattern("h:mm a"))
 }
 
-private fun formatUtcToLocal(utcString: String): String {
-    return runCatching {
-        val instant = Instant.parse(utcString)
-        val local = instant.atZone(ZoneId.systemDefault())
-        local.format(DateTimeFormatter.ofPattern("MMM d, h:mm a"))
-    }.getOrDefault(utcString)
+private fun formatEpochMillis(epochMillis: Long): String {
+    val local = Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault())
+    return local.format(DateTimeFormatter.ofPattern("MMM d, h:mm a"))
 }

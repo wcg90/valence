@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Valence</string>
+    <string name="quick_log_widget_label">Valence Quick Log</string>
+    <string name="quick_log_widget_description">Tap to jump straight into Valence and log how you feel</string>
 </resources>

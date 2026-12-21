@@ -33,14 +33,17 @@ data class UserSettings(
     val nudgeWeekendsEnabled: Boolean = true,
     val scheduledNudgesSummary: String = "",
     val lastScheduledNudgeDate: String? = null,
-    val backupTreeUri: String? = null,
-    val backupFolderName: String? = null,
-    val rollingDailyBackupEnabled: Boolean = true,
-    val lastBackupUtc: String? = null,
-    val lastBackupStatus: String? = null,
-    val lastAutoBackupEpochMillis: Long = 0L,
-    val backupDirty: Boolean = false
+    val autoBackupEnabled: Boolean = false,
+    val autoBackupUri: String? = null,
+    val autoBackupDisplayName: String? = null,
+    val autoBackupHour: Int = 10,
+    val autoBackupMinute: Int = 0,
+    val lastAutoBackupAt: Long? = null,
+    val lastAutoBackupError: String? = null
 ) {
+    val hasAutoBackupTarget: Boolean
+        get() = !autoBackupUri.isNullOrBlank()
+
     fun toNudgeConfig(): NudgeConfig = NudgeConfig(
         enabled = nudgesEnabled,
         windowStartMinutes = nudgeStartMinutes,
@@ -66,13 +69,13 @@ class SettingsRepository(private val context: Context) {
         val NUDGE_WEEKENDS = booleanPreferencesKey("nudge_weekends")
         val SCHEDULED_NUDGES_SUMMARY = stringPreferencesKey("scheduled_nudges_summary")
         val LAST_SCHEDULED_NUDGE_DATE = stringPreferencesKey("last_scheduled_nudge_date")
-        val BACKUP_TREE_URI = stringPreferencesKey("backup_tree_uri")
-        val BACKUP_FOLDER_NAME = stringPreferencesKey("backup_folder_name")
-        val ROLLING_DAILY_BACKUP = booleanPreferencesKey("rolling_daily_backup")
-        val LAST_BACKUP_UTC = stringPreferencesKey("last_backup_utc")
-        val LAST_BACKUP_STATUS = stringPreferencesKey("last_backup_status")
-        val LAST_AUTO_BACKUP_EPOCH = longPreferencesKey("last_auto_backup_epoch")
-        val BACKUP_DIRTY = booleanPreferencesKey("backup_dirty")
+        val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
+        val AUTO_BACKUP_URI = stringPreferencesKey("auto_backup_uri")
+        val AUTO_BACKUP_DISPLAY_NAME = stringPreferencesKey("auto_backup_display_name")
+        val AUTO_BACKUP_HOUR = intPreferencesKey("auto_backup_hour")
+        val AUTO_BACKUP_MINUTE = intPreferencesKey("auto_backup_minute")
+        val LAST_AUTO_BACKUP_AT = longPreferencesKey("last_auto_backup_at")
+        val LAST_AUTO_BACKUP_ERROR = stringPreferencesKey("last_auto_backup_error")
     }
 
     val settingsFlow: Flow<UserSettings> = context.valenceDataStore.data.map { prefs ->
@@ -90,13 +93,13 @@ class SettingsRepository(private val context: Context) {
             nudgeWeekendsEnabled = prefs[Keys.NUDGE_WEEKENDS] ?: true,
             scheduledNudgesSummary = prefs[Keys.SCHEDULED_NUDGES_SUMMARY] ?: "",
             lastScheduledNudgeDate = prefs[Keys.LAST_SCHEDULED_NUDGE_DATE],
-            backupTreeUri = prefs[Keys.BACKUP_TREE_URI],
-            backupFolderName = prefs[Keys.BACKUP_FOLDER_NAME],
-            rollingDailyBackupEnabled = prefs[Keys.ROLLING_DAILY_BACKUP] ?: true,
-            lastBackupUtc = prefs[Keys.LAST_BACKUP_UTC],
-            lastBackupStatus = prefs[Keys.LAST_BACKUP_STATUS],
-            lastAutoBackupEpochMillis = prefs[Keys.LAST_AUTO_BACKUP_EPOCH] ?: 0L,
-            backupDirty = prefs[Keys.BACKUP_DIRTY] ?: false
+            autoBackupEnabled = prefs[Keys.AUTO_BACKUP_ENABLED] ?: false,
+            autoBackupUri = prefs[Keys.AUTO_BACKUP_URI],
+            autoBackupDisplayName = prefs[Keys.AUTO_BACKUP_DISPLAY_NAME],
+            autoBackupHour = (prefs[Keys.AUTO_BACKUP_HOUR] ?: 10).coerceIn(0, 23),
+            autoBackupMinute = (prefs[Keys.AUTO_BACKUP_MINUTE] ?: 0).coerceIn(0, 59),
+            lastAutoBackupAt = prefs[Keys.LAST_AUTO_BACKUP_AT],
+            lastAutoBackupError = prefs[Keys.LAST_AUTO_BACKUP_ERROR]
         )
     }
 
@@ -138,47 +141,49 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun setBackupFolder(uriString: String?, folderName: String?) {
+    suspend fun setAutoBackupEnabled(enabled: Boolean) {
         context.valenceDataStore.edit { prefs ->
-            if (uriString == null) {
-                prefs.remove(Keys.BACKUP_TREE_URI)
-                prefs.remove(Keys.BACKUP_FOLDER_NAME)
-            } else {
-                prefs[Keys.BACKUP_TREE_URI] = uriString
-                if (folderName != null) {
-                    prefs[Keys.BACKUP_FOLDER_NAME] = folderName
-                } else {
-                    prefs.remove(Keys.BACKUP_FOLDER_NAME)
-                }
-            }
+            prefs[Keys.AUTO_BACKUP_ENABLED] = enabled
         }
     }
 
-    suspend fun setRollingDailyBackupEnabled(enabled: Boolean) {
-        context.valenceDataStore.edit { it[Keys.ROLLING_DAILY_BACKUP] = enabled }
-    }
-
-    suspend fun markBackupDirty() {
-        context.valenceDataStore.edit { it[Keys.BACKUP_DIRTY] = true }
-    }
-
-    suspend fun recordBackupOutcome(
-        timestampUtc: String?,
-        statusMessage: String,
-        clearDirty: Boolean,
-        autoBackupMillis: Long? = null
-    ) {
+    suspend fun setAutoBackupTarget(uri: String, displayName: String, enable: Boolean = true) {
         context.valenceDataStore.edit { prefs ->
-            if (timestampUtc != null) {
-                prefs[Keys.LAST_BACKUP_UTC] = timestampUtc
+            prefs[Keys.AUTO_BACKUP_URI] = uri
+            prefs[Keys.AUTO_BACKUP_DISPLAY_NAME] = displayName
+            if (enable) {
+                prefs[Keys.AUTO_BACKUP_ENABLED] = true
             }
-            prefs[Keys.LAST_BACKUP_STATUS] = statusMessage
-            if (clearDirty) {
-                prefs[Keys.BACKUP_DIRTY] = false
-            }
-            if (autoBackupMillis != null) {
-                prefs[Keys.LAST_AUTO_BACKUP_EPOCH] = autoBackupMillis
-            }
+            prefs.remove(Keys.LAST_AUTO_BACKUP_ERROR)
+        }
+    }
+
+    suspend fun clearAutoBackupTarget() {
+        context.valenceDataStore.edit { prefs ->
+            prefs[Keys.AUTO_BACKUP_ENABLED] = false
+            prefs.remove(Keys.AUTO_BACKUP_URI)
+            prefs.remove(Keys.AUTO_BACKUP_DISPLAY_NAME)
+            prefs.remove(Keys.LAST_AUTO_BACKUP_ERROR)
+        }
+    }
+
+    suspend fun setAutoBackupTime(hour: Int, minute: Int) {
+        context.valenceDataStore.edit { prefs ->
+            prefs[Keys.AUTO_BACKUP_HOUR] = hour.coerceIn(0, 23)
+            prefs[Keys.AUTO_BACKUP_MINUTE] = minute.coerceIn(0, 59)
+        }
+    }
+
+    suspend fun recordAutoBackupSuccess(timestampMillis: Long) {
+        context.valenceDataStore.edit { prefs ->
+            prefs[Keys.LAST_AUTO_BACKUP_AT] = timestampMillis
+            prefs.remove(Keys.LAST_AUTO_BACKUP_ERROR)
+        }
+    }
+
+    suspend fun recordAutoBackupError(message: String) {
+        context.valenceDataStore.edit { prefs ->
+            prefs[Keys.LAST_AUTO_BACKUP_ERROR] = message
         }
     }
 }

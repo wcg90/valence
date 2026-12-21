@@ -19,7 +19,7 @@ val AmoledSurface = Color(0xFF121212)
 val AmoledSurfaceHigh = Color(0xFF1C1C1C)
 val AmoledBorder = Color(0xFF262626)
 
-private val ValenceDarkColorScheme = darkColorScheme(
+internal val ValenceDarkColorScheme = darkColorScheme(
     primary = Color(0xFFE6E6E6),
     onPrimary = Color(0xFF000000),
     primaryContainer = Color(0xFF262626),

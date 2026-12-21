@@ -1,15 +1,8 @@
 package com.valence.app.ui.log
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,16 +26,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,21 +51,16 @@ import com.valence.app.domain.model.CheckIn
 import com.valence.app.domain.model.Emotion
 import com.valence.app.domain.model.Quadrant
 import com.valence.app.ui.theme.AmoledBlack
-import com.valence.app.ui.theme.AmoledBorder
-import com.valence.app.ui.theme.AmoledSurface
-import com.valence.app.ui.theme.AmoledSurfaceHigh
 import com.valence.app.ui.theme.QuadrantColors
-import kotlinx.coroutines.launch
 
 @Composable
 fun LogScreen(
     viewModel: LogViewModel,
-    onOpenContextEditor: (CheckIn) -> Unit,
+    onCheckInLogged: (CheckIn) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
 
     if (state.selectedQuadrant != null) {
         BackHandler {
@@ -94,64 +78,38 @@ fun LogScreen(
                 .fillMaxSize()
                 .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
-            when (state.pickerMode) {
+            val activeQuadrant = state.selectedQuadrant
+            if (activeQuadrant != null) {
+                QuadrantDrilldownGrid(
+                    quadrant = activeQuadrant,
+                    onBack = { viewModel.selectQuadrant(null) },
+                    onSwitchQuadrant = { viewModel.selectQuadrant(it) },
+                    onEmotionTap = { emotion ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.logEmotion(emotion, onLogged = onCheckInLogged)
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            } else when (state.pickerMode) {
                 PickerMode.UNIFIED_GRID -> {
                     UnifiedMoodMeterGrid(
                         onEmotionTap = { emotion ->
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.logEmotion(emotion)
+                            viewModel.logEmotion(emotion, onLogged = onCheckInLogged)
                         },
                         modifier = Modifier.weight(1f)
                     )
                 }
 
                 PickerMode.QUADRANT_DRILLDOWN -> {
-                    val activeQuadrant = state.selectedQuadrant
-                    if (activeQuadrant == null) {
-                        QuadrantSelectorGrid(
-                            onSelectQuadrant = { quadrant ->
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                viewModel.selectQuadrant(quadrant)
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    } else {
-                        QuadrantDrilldownGrid(
-                            quadrant = activeQuadrant,
-                            onBack = { viewModel.selectQuadrant(null) },
-                            onSwitchQuadrant = { viewModel.selectQuadrant(it) },
-                            onEmotionTap = { emotion ->
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                viewModel.logEmotion(emotion)
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                    QuadrantSelectorGrid(
+                        onSelectQuadrant = { quadrant ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.selectQuadrant(quadrant)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-            }
-        }
-
-        // Non-blocking 5-second floating confirmation bar
-        AnimatedVisibility(
-            visible = state.banner != null,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 14.dp, vertical = 14.dp)
-        ) {
-            state.banner?.let { banner ->
-                LoggedFloatingBar(
-                    banner = banner,
-                    onAddContext = {
-                        viewModel.dismissBanner()
-                        scope.launch {
-                            val fresh = viewModel.getFreshCheckIn(banner.checkIn.id) ?: banner.checkIn
-                            onOpenContextEditor(fresh)
-                        }
-                    },
-                    onUndo = { viewModel.undoBanner() }
-                )
             }
         }
     }
@@ -490,88 +448,5 @@ private fun EmotionTile(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-@Composable
-private fun LoggedFloatingBar(
-    banner: LoggedBannerState,
-    onAddContext: () -> Unit,
-    onUndo: () -> Unit
-) {
-    val palette = QuadrantColors.palette(banner.checkIn.quadrant)
-    val progress = remember(banner.bannerId) { Animatable(1f) }
-
-    LaunchedEffect(banner.bannerId) {
-        progress.snapTo(1f)
-        progress.animateTo(
-            targetValue = 0f,
-            animationSpec = tween(durationMillis = 5_000, easing = LinearEasing)
-        )
-    }
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = AmoledSurfaceHigh,
-        tonalElevation = 0.dp,
-        shadowElevation = 10.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, palette.primary.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(palette.primary)
-                    )
-                    Text(
-                        text = "Logged: ${banner.checkIn.emotionName}",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onAddContext) {
-                        Text(
-                            text = "Add Context",
-                            color = palette.vibrant,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    TextButton(onClick = onUndo) {
-                        Text(
-                            text = "Undo",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            LinearProgressIndicator(
-                progress = { progress.value },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp),
-                color = palette.primary,
-                trackColor = Color.Transparent
-            )
-        }
     }
 }

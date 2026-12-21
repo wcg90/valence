@@ -12,7 +12,8 @@ room = "2.8.4"
 datastore = "1.1.2"
 kotlinxSerializationJson = "1.8.1"
 healthConnect = "1.1.0"
-documentFile = "1.0.1"
+work = "2.10.5"
+glance = "1.1.1"
 junit = "4.13.2"
 
 [libraries]
@@ -39,7 +40,9 @@ androidx-room-compiler = { group = "androidx.room", name = "room-compiler", vers
 androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
 androidx-health-connect-client = { group = "androidx.health.connect", name = "connect-client", version.ref = "healthConnect" }
-androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentFile" }
+androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "work" }
+androidx-glance-appwidget = { group = "androidx.glance", name = "glance-appwidget", version.ref = "glance" }
+androidx-glance-material3 = { group = "androidx.glance", name = "glance-material3", version.ref = "glance" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

@@ -27,6 +27,33 @@ interface CheckInDao {
     @Query("SELECT * FROM check_ins WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): CheckInEntity?
 
+    @Query("SELECT * FROM check_ins ORDER BY epoch_millis DESC LIMIT 1")
+    suspend fun getLatest(): CheckInEntity?
+
+    @Query("SELECT COUNT(*) FROM check_ins WHERE logical_date = :logicalDate")
+    suspend fun countForLogicalDate(logicalDate: String): Int
+
+    @Query(
+        """
+        SELECT * FROM check_ins
+        WHERE epoch_millis >= :sinceEpochMillis
+          AND (
+              hc_sleep_duration_minutes IS NULL
+              OR hc_hrv_rmssd_ms IS NULL
+              OR hc_resting_hr_bpm IS NULL
+              OR hc_steps_today IS NULL
+              OR hc_drinks_today IS NULL
+              OR hc_drinks_yesterday IS NULL
+          )
+        ORDER BY epoch_millis DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun getRecentMissingHealthContext(
+        sinceEpochMillis: Long,
+        limit: Int = 50
+    ): List<CheckInEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: CheckInEntity)
 

@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.valence.app.ValenceApplication
+import com.valence.app.ui.widget.ValenceQuickLogWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -25,6 +26,8 @@ class BootReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 app.container.nudgeScheduler.rescheduleAll()
+                app.container.dailyAutoBackupScheduler.syncSchedule()
+                runCatching { ValenceQuickLogWidgetUpdater.refreshAll(context) }
             } finally {
                 pendingResult.finish()
             }

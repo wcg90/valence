@@ -7,7 +7,26 @@ import com.valence.app.domain.model.Quadrant
 import com.valence.app.domain.model.TagCategory
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import java.time.Instant
+
+data class RestoreSummary(
+    val restoredCount: Int,
+    val skippedCount: Int
+)
+
+object BackupJsonCodec {
+    val prettyJson = Json {
+        prettyPrint = true
+        encodeDefaults = true
+        explicitNulls = true
+    }
+
+    val lenientJson = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+}
 
 @Serializable
 data class BackupHealthContext(

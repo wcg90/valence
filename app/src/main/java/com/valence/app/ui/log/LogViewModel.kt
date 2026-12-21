@@ -9,27 +9,18 @@ import com.valence.app.data.repository.CheckInRepository
 import com.valence.app.domain.model.CheckIn
 import com.valence.app.domain.model.Emotion
 import com.valence.app.domain.model.Quadrant
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
-data class LoggedBannerState(
-    val checkIn: CheckIn,
-    val bannerId: Long = System.nanoTime()
-)
-
 data class LogUiState(
     val pickerMode: PickerMode = PickerMode.UNIFIED_GRID,
     val selectedQuadrant: Quadrant? = null,
-    val todayCount: Int = 0,
-    val banner: LoggedBannerState? = null
+    val todayCount: Int = 0
 )
 
 class LogViewModel(
@@ -38,22 +29,18 @@ class LogViewModel(
 ) : ViewModel() {
 
     private val selectedQuadrant = MutableStateFlow<Quadrant?>(null)
-    private val bannerState = MutableStateFlow<LoggedBannerState?>(null)
-    private var bannerDismissJob: Job? = null
 
     val uiState: StateFlow<LogUiState> = combine(
         settingsRepository.settingsFlow,
         checkInRepository.allCheckInsFlow,
-        selectedQuadrant,
-        bannerState
-    ) { settings, checkIns, quadrant, banner ->
+        selectedQuadrant
+    ) { settings, checkIns, quadrant ->
         val todayStr = LocalDate.now().toString()
         val todayCount = checkIns.count { it.logicalDate == todayStr }
         LogUiState(
             pickerMode = settings.pickerMode,
-            selectedQuadrant = if (settings.pickerMode == PickerMode.QUADRANT_DRILLDOWN) quadrant else null,
-            todayCount = todayCount,
-            banner = banner
+            selectedQuadrant = quadrant,
+            todayCount = todayCount
         )
     }.stateIn(
         scope = viewModelScope,
@@ -77,40 +64,15 @@ class LogViewModel(
         selectedQuadrant.value = quadrant
     }
 
-    fun logEmotion(emotion: Emotion) {
+    fun logEmotion(emotion: Emotion, onLogged: (CheckIn) -> Unit = {}) {
         viewModelScope.launch {
             val saved = checkInRepository.logEmotionInstant(emotion)
-            if (uiState.value.pickerMode == PickerMode.QUADRANT_DRILLDOWN) {
-                selectedQuadrant.value = null
-            }
-            showBanner(saved)
+            selectedQuadrant.value = null
+            onLogged(saved)
         }
-    }
-
-    fun undoBanner() {
-        val current = bannerState.value ?: return
-        bannerDismissJob?.cancel()
-        bannerState.value = null
-        viewModelScope.launch {
-            checkInRepository.deleteCheckIn(current.checkIn.id)
-        }
-    }
-
-    fun dismissBanner() {
-        bannerDismissJob?.cancel()
-        bannerState.value = null
     }
 
     suspend fun getFreshCheckIn(id: String): CheckIn? = checkInRepository.getById(id)
-
-    private fun showBanner(checkIn: CheckIn) {
-        bannerDismissJob?.cancel()
-        bannerState.value = LoggedBannerState(checkIn = checkIn)
-        bannerDismissJob = viewModelScope.launch {
-            delay(5_000L)
-            bannerState.value = null
-        }
-    }
 
     companion object {
         fun factory(

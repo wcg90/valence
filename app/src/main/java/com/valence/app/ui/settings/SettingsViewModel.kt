@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.valence.app.data.backup.DailyAutoBackupPolicy
+import com.valence.app.data.backup.DailyAutoBackupScheduler
 import com.valence.app.data.backup.SafBackupManager
 import com.valence.app.data.health.HealthConnectAvailability
 import com.valence.app.data.health.HealthConnectManager
@@ -38,6 +40,7 @@ class SettingsViewModel(
     private val checkInRepository: CheckInRepository,
     private val healthConnectManager: HealthConnectManager,
     private val safBackupManager: SafBackupManager,
+    private val dailyAutoBackupScheduler: DailyAutoBackupScheduler,
     private val nudgeScheduler: NudgeScheduler
 ) : ViewModel() {
 
@@ -53,7 +56,9 @@ class SettingsViewModel(
         checkInRepository.customTagsFlow,
         checkInRepository.allCheckInsFlow,
         healthStatus,
-        combine(canExactAlarms, isBackupRunning, transientMessage) { a, b, c -> Triple(a, b, c) }
+        combine(canExactAlarms, isBackupRunning, transientMessage) { exact, running, msg ->
+            Triple(exact, running, msg)
+        }
     ) { settings, tags, checkIns, hc, extras ->
         SettingsUiState(
             settings = settings,
@@ -166,52 +171,151 @@ class SettingsViewModel(
         }
     }
 
-    fun onBackupFolderSelected(treeUri: Uri?) {
-        if (treeUri == null) return
-        viewModelScope.launch {
-            safBackupManager.persistBackupFolderUri(treeUri)
-                .onSuccess { folderName ->
-                    nudgeScheduler.scheduleDailyBackupAlarm()
-                    transientMessage.value = "Backup folder set: $folderName"
-                }
-                .onFailure { err ->
-                    transientMessage.value = "Folder setup failed: ${err.message}"
-                }
-        }
-    }
-
-    fun setRollingDailyBackup(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepository.setRollingDailyBackupEnabled(enabled)
-        }
-    }
-
-    fun backupNow() {
-        viewModelScope.launch {
-            isBackupRunning.value = true
-            safBackupManager.backupNow(force = true)
-                .onSuccess { result ->
-                    transientMessage.value = "Saved ${result.checkInCount} entries to ${result.primaryFileName}"
-                }
-                .onFailure { err ->
-                    transientMessage.value = err.message ?: "Backup failed"
-                }
-            isBackupRunning.value = false
-        }
-    }
-
-    fun restoreFromFile(uri: Uri?) {
+    fun exportBackupToUri(uri: Uri?) {
         if (uri == null) return
         viewModelScope.launch {
             isBackupRunning.value = true
-            safBackupManager.restoreFromUri(uri)
-                .onSuccess { res ->
-                    transientMessage.value = "Restored ${res.restoredCount} check-ins"
-                }
-                .onFailure { err ->
-                    transientMessage.value = "Restore failed: ${err.message}"
-                }
-            isBackupRunning.value = false
+            try {
+                safBackupManager.exportToUri(uri)
+                    .onSuccess { res ->
+                        transientMessage.value = "Exported ${res.checkInCount} entries"
+                    }
+                    .onFailure { err ->
+                        transientMessage.value = "Export failed: ${err.message ?: "Unknown error"}"
+                    }
+            } finally {
+                isBackupRunning.value = false
+            }
+        }
+    }
+
+    fun importBackupFromUri(uri: Uri?) {
+        if (uri == null) return
+        viewModelScope.launch {
+            isBackupRunning.value = true
+            try {
+                safBackupManager.restoreFromUri(uri)
+                    .onSuccess { res ->
+                        transientMessage.value = formatRestoreMessage(res.restoredCount, res.skippedCount)
+                    }
+                    .onFailure { err ->
+                        transientMessage.value = "Restore failed: ${err.message ?: "Unknown error"}"
+                    }
+            } finally {
+                isBackupRunning.value = false
+            }
+        }
+    }
+
+    fun setAutoBackupEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setAutoBackupEnabled(enabled)
+            dailyAutoBackupScheduler.syncSchedule()
+        }
+    }
+
+    fun onAutoBackupFileSelected(uri: Uri?) {
+        if (uri == null) return
+        viewModelScope.launch {
+            val persisted = safBackupManager.persistSafUriPermission(uri)
+            if (!persisted) {
+                transientMessage.value = "Could not persist write access for the selected file."
+                return@launch
+            }
+
+            isBackupRunning.value = true
+            try {
+                val displayName = safBackupManager.resolveDisplayName(uri)
+                settingsRepository.setAutoBackupTarget(
+                    uri = uri.toString(),
+                    displayName = displayName,
+                    enable = true
+                )
+                safBackupManager.exportToUri(uri)
+                    .onSuccess { res ->
+                        settingsRepository.recordAutoBackupSuccess(System.currentTimeMillis())
+                        dailyAutoBackupScheduler.syncSchedule(forceNextDay = true)
+                        transientMessage.value = "Auto-backup set ($displayName) — saved ${res.checkInCount} entries"
+                    }
+                    .onFailure { err ->
+                        val msg = if (err is SecurityException) {
+                            DailyAutoBackupPolicy.ACCESS_EXPIRED_ERROR
+                        } else {
+                            "Auto-backup failed: ${err.message ?: "Unknown error"}"
+                        }
+                        settingsRepository.recordAutoBackupError(msg)
+                        dailyAutoBackupScheduler.syncSchedule()
+                        transientMessage.value = msg
+                    }
+            } finally {
+                isBackupRunning.value = false
+            }
+        }
+    }
+
+    fun setAutoBackupTime(hour: Int, minute: Int) {
+        viewModelScope.launch {
+            settingsRepository.setAutoBackupTime(hour, minute)
+            dailyAutoBackupScheduler.syncSchedule()
+        }
+    }
+
+    fun runAutoBackupNow() {
+        viewModelScope.launch {
+            val settings = settingsRepository.getSnapshot()
+            val uriString = settings.autoBackupUri
+            if (uriString.isNullOrBlank()) {
+                transientMessage.value = "No auto-backup file selected."
+                return@launch
+            }
+            if (!safBackupManager.hasPersistedWritePermission(uriString)) {
+                settingsRepository.recordAutoBackupError(DailyAutoBackupPolicy.ACCESS_EXPIRED_ERROR)
+                dailyAutoBackupScheduler.cancel()
+                transientMessage.value = DailyAutoBackupPolicy.ACCESS_EXPIRED_ERROR
+                return@launch
+            }
+
+            isBackupRunning.value = true
+            try {
+                safBackupManager.exportToUri(Uri.parse(uriString))
+                    .onSuccess { res ->
+                        settingsRepository.recordAutoBackupSuccess(System.currentTimeMillis())
+                        dailyAutoBackupScheduler.syncSchedule(forceNextDay = true)
+                        transientMessage.value = "Backed up ${res.checkInCount} entries"
+                    }
+                    .onFailure { err ->
+                        val msg = if (err is SecurityException) {
+                            DailyAutoBackupPolicy.ACCESS_EXPIRED_ERROR
+                        } else {
+                            "Auto-backup failed: ${err.message ?: "Unknown error"}"
+                        }
+                        settingsRepository.recordAutoBackupError(msg)
+                        if (err is SecurityException) {
+                            dailyAutoBackupScheduler.cancel()
+                        } else {
+                            dailyAutoBackupScheduler.syncSchedule()
+                        }
+                        transientMessage.value = msg
+                    }
+            } finally {
+                isBackupRunning.value = false
+            }
+        }
+    }
+
+    fun clearAutoBackupFile() {
+        viewModelScope.launch {
+            settingsRepository.clearAutoBackupTarget()
+            dailyAutoBackupScheduler.cancel()
+            transientMessage.value = "Auto-backup file cleared"
+        }
+    }
+
+    private fun formatRestoreMessage(restoredCount: Int, skippedCount: Int): String {
+        return if (skippedCount > 0) {
+            "Restored $restoredCount check-ins ($skippedCount skipped)"
+        } else {
+            "Restored $restoredCount check-ins"
         }
     }
 
@@ -221,6 +325,7 @@ class SettingsViewModel(
             checkInRepository: CheckInRepository,
             healthConnectManager: HealthConnectManager,
             safBackupManager: SafBackupManager,
+            dailyAutoBackupScheduler: DailyAutoBackupScheduler,
             nudgeScheduler: NudgeScheduler
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -230,6 +335,7 @@ class SettingsViewModel(
                     checkInRepository = checkInRepository,
                     healthConnectManager = healthConnectManager,
                     safBackupManager = safBackupManager,
+                    dailyAutoBackupScheduler = dailyAutoBackupScheduler,
                     nudgeScheduler = nudgeScheduler
                 ) as T
             }

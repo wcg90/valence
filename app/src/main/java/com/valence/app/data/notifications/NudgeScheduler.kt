@@ -23,7 +23,6 @@ class NudgeScheduler(
         private const val MAX_NUDGE_SLOTS = 6
         private const val BASE_NUDGE_REQUEST_CODE = 100
         private const val MIDNIGHT_REQUEST_CODE = 200
-        private const val DAILY_BACKUP_REQUEST_CODE = 300
         const val EXTRA_NUDGE_SLOT = "extra_nudge_slot"
         private val TIME_FORMAT = DateTimeFormatter.ofPattern("h:mm a")
     }
@@ -85,12 +84,6 @@ class NudgeScheduler(
             settingsRepository.setLastScheduledNudgeDate(todayIso)
             scheduleMidnightRescheduler()
         }
-
-        if (settings.backupTreeUri != null) {
-            scheduleDailyBackupAlarm()
-        } else {
-            cancelDailyBackupAlarm()
-        }
     }
 
     fun cancelAllNudgeAlarms() {
@@ -130,34 +123,6 @@ class NudgeScheduler(
             context,
             MIDNIGHT_REQUEST_CODE,
             Intent(context, MidnightRescheduleReceiver::class.java),
-            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-        )
-        if (pi != null) {
-            alarmManager.cancel(pi)
-            pi.cancel()
-        }
-    }
-
-    fun scheduleDailyBackupAlarm() {
-        val now = ZonedDateTime.now()
-        var target = now.withHour(2).withMinute(30).withSecond(0).withNano(0)
-        if (!target.isAfter(now)) {
-            target = target.plusDays(1)
-        }
-        val pi = PendingIntent.getBroadcast(
-            context,
-            DAILY_BACKUP_REQUEST_CODE,
-            Intent(context, DailyBackupReceiver::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        scheduleAlarmCompat(target.toInstant().toEpochMilli(), pi)
-    }
-
-    private fun cancelDailyBackupAlarm() {
-        val pi = PendingIntent.getBroadcast(
-            context,
-            DAILY_BACKUP_REQUEST_CODE,
-            Intent(context, DailyBackupReceiver::class.java),
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
         )
         if (pi != null) {

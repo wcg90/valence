@@ -45,6 +45,7 @@ import com.valence.app.ValenceAppContainer
 import com.valence.app.data.preferences.PickerMode
 import com.valence.app.data.preferences.UserSettings
 import com.valence.app.domain.model.CheckIn
+import com.valence.app.domain.model.Quadrant
 import com.valence.app.ui.components.CheckInContextSheet
 import com.valence.app.ui.components.GeminiExportDialog
 import com.valence.app.ui.history.HistoryScreen
@@ -77,7 +78,9 @@ enum class ValenceTab(
 @Composable
 fun ValenceApp(
     container: ValenceAppContainer,
-    openLogSignal: Int
+    openLogSignal: Int,
+    preselectedQuadrant: Quadrant? = null,
+    onPreselectedQuadrantConsumed: () -> Unit = {}
 ) {
     val settings by container.settingsRepository.settingsFlow
         .collectAsStateWithLifecycle(initialValue = UserSettings())
@@ -94,6 +97,7 @@ fun ValenceApp(
 
     val scope = rememberCoroutineScope()
     var editingCheckIn by remember { mutableStateOf<CheckIn?>(null) }
+    var isEditingJustLogged by remember { mutableStateOf(false) }
     var showGeminiExportDialog by remember { mutableStateOf(false) }
 
     val logViewModel: LogViewModel = viewModel(
@@ -128,6 +132,20 @@ fun ValenceApp(
                 launchSingleTop = true
                 restoreState = true
             }
+        }
+    }
+
+    LaunchedEffect(preselectedQuadrant) {
+        if (preselectedQuadrant != null) {
+            navController.navigate(ValenceTab.LOG.route) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+            logViewModel.selectQuadrant(preselectedQuadrant)
+            onPreselectedQuadrantConsumed()
         }
     }
 
@@ -242,14 +260,20 @@ fun ValenceApp(
                 composable(ValenceTab.LOG.route) {
                     LogScreen(
                         viewModel = logViewModel,
-                        onOpenContextEditor = { checkIn -> editingCheckIn = checkIn }
+                        onCheckInLogged = { checkIn ->
+                            isEditingJustLogged = true
+                            editingCheckIn = checkIn
+                        }
                     )
                 }
 
                 composable(ValenceTab.TRENDS.route) {
                     TrendsScreen(
                         viewModel = trendsViewModel,
-                        onEditCheckIn = { checkIn -> editingCheckIn = checkIn },
+                        onEditCheckIn = { checkIn ->
+                            isEditingJustLogged = false
+                            editingCheckIn = checkIn
+                        },
                         onOpenGeminiExport = { showGeminiExportDialog = true }
                     )
                 }
@@ -257,7 +281,10 @@ fun ValenceApp(
                 composable(ValenceTab.HISTORY.route) {
                     HistoryScreen(
                         viewModel = historyViewModel,
-                        onEditCheckIn = { checkIn -> editingCheckIn = checkIn }
+                        onEditCheckIn = { checkIn ->
+                            isEditingJustLogged = false
+                            editingCheckIn = checkIn
+                        }
                     )
                 }
 
@@ -268,6 +295,7 @@ fun ValenceApp(
                             checkInRepository = container.checkInRepository,
                             healthConnectManager = container.healthConnectManager,
                             safBackupManager = container.safBackupManager,
+                            dailyAutoBackupScheduler = container.dailyAutoBackupScheduler,
                             nudgeScheduler = container.nudgeScheduler
                         )
                     )
@@ -280,7 +308,11 @@ fun ValenceApp(
             CheckInContextSheet(
                 checkIn = target,
                 allTags = allTags,
-                onDismiss = { editingCheckIn = null },
+                isJustLogged = isEditingJustLogged,
+                onDismiss = {
+                    editingCheckIn = null
+                    isEditingJustLogged = false
+                },
                 onSave = { id, emotion, timestampMillis, who, where, activity, note ->
                     scope.launch {
                         container.checkInRepository.updateCheckIn(
@@ -293,12 +325,14 @@ fun ValenceApp(
                             note = note
                         )
                         editingCheckIn = null
+                        isEditingJustLogged = false
                     }
                 },
                 onDelete = { id ->
                     scope.launch {
                         container.checkInRepository.deleteCheckIn(id)
                         editingCheckIn = null
+                        isEditingJustLogged = false
                     }
                 }
             )

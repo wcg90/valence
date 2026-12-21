@@ -1,38 +1,48 @@
 package com.valence.app.data.repository
 
 import androidx.room.withTransaction
+import com.valence.app.data.backup.RestoreSummary
 import com.valence.app.data.backup.ValenceBackupPayload
 import com.valence.app.data.backup.toDomainOrNull
+import com.valence.app.data.health.HealthConnectAvailability
 import com.valence.app.data.health.HealthConnectManager
+import com.valence.app.data.health.HealthContextBackfillPolicy
 import com.valence.app.data.local.CustomTagEntity
 import com.valence.app.data.local.HealthContextEmbedded
 import com.valence.app.data.local.ValenceDatabase
 import com.valence.app.data.local.toDomain
 import com.valence.app.data.local.toEntity
-import com.valence.app.data.preferences.SettingsRepository
 import com.valence.app.domain.catalog.EmotionCatalog
 import com.valence.app.domain.model.CheckIn
 import com.valence.app.domain.model.CustomTag
 import com.valence.app.domain.model.Emotion
+import com.valence.app.domain.model.HealthContext
 import com.valence.app.domain.model.TagCategory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 class CheckInRepository(
     private val database: ValenceDatabase,
-    private val settingsRepository: SettingsRepository,
     private val healthConnectManager: HealthConnectManager,
-    private val appScope: CoroutineScope
+    private val appScope: CoroutineScope,
+    private val onCheckInsChanged: () -> Unit = {}
 ) {
     private val checkInDao = database.checkInDao()
     private val customTagDao = database.customTagDao()
+    private val backfillMutex = Mutex()
+    private val lastBackfillEpochMillis = AtomicLong(0L)
 
     val allCheckInsFlow: Flow<List<CheckIn>> =
         checkInDao.observeAll().map { entities -> entities.map { it.toDomain() } }
@@ -66,7 +76,7 @@ class CheckInRepository(
             pleasantnessScore = emotion.pleasantness
         )
         checkInDao.upsert(checkIn.toEntity())
-        settingsRepository.markBackupDirty()
+        onCheckInsChanged()
         launchHealthContextCapture(checkIn.id, instant)
         return checkIn
     }
@@ -106,7 +116,7 @@ class CheckInRepository(
             }
         )
         checkInDao.upsert(updated)
-        settingsRepository.markBackupDirty()
+        onCheckInsChanged()
         if (timestampChangedSignificantly) {
             launchHealthContextCapture(id, zoned.toInstant())
         }
@@ -129,17 +139,80 @@ class CheckInRepository(
                     drinksToday = snapshot.drinksToday,
                     drinksYesterday = snapshot.drinksYesterday
                 )
-                settingsRepository.markBackupDirty()
             }
         }
     }
 
     suspend fun deleteCheckIn(id: String) {
         checkInDao.deleteById(id)
-        settingsRepository.markBackupDirty()
+        onCheckInsChanged()
     }
 
     suspend fun getById(id: String): CheckIn? = checkInDao.getById(id)?.toDomain()
+
+    suspend fun getLatestSnapshot(): CheckIn? = checkInDao.getLatest()?.toDomain()
+
+    suspend fun countForDate(logicalDate: String): Int =
+        checkInDao.countForLogicalDate(logicalDate)
+
+    suspend fun backfillMissingHealthContext(
+        daysBack: Int = HealthContextBackfillPolicy.DEFAULT_BACKFILL_DAYS,
+        force: Boolean = false
+    ): Int = backfillMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val nowMillis = System.currentTimeMillis()
+            if (!HealthContextBackfillPolicy.shouldRunThrottled(
+                    lastRunEpochMillis = lastBackfillEpochMillis.get(),
+                    nowEpochMillis = nowMillis,
+                    force = force
+                )
+            ) {
+                return@withContext 0
+            }
+
+            val status = healthConnectManager.getStatus()
+            if (status.availability != HealthConnectAvailability.AVAILABLE || !status.anyGranted) {
+                return@withContext 0
+            }
+
+            lastBackfillEpochMillis.set(nowMillis)
+            val sinceMillis = Instant.now().minus(daysBack.toLong(), ChronoUnit.DAYS).toEpochMilli()
+            val candidates = checkInDao.getRecentMissingHealthContext(sinceEpochMillis = sinceMillis)
+            var updatedCount = 0
+
+            for (entity in candidates) {
+                val existing = HealthContext(
+                    sleepDurationMinutes = entity.healthContext.sleepDurationMinutes,
+                    hrvRmssdMs = entity.healthContext.hrvRmssdMs,
+                    restingHrBpm = entity.healthContext.restingHrBpm,
+                    stepsToday = entity.healthContext.stepsToday,
+                    drinksToday = entity.healthContext.drinksToday,
+                    drinksYesterday = entity.healthContext.drinksYesterday
+                )
+                if (!HealthContextBackfillPolicy.isMissingGrantedMetric(existing, status)) {
+                    continue
+                }
+                val fresh = runCatching {
+                    healthConnectManager.captureSnapshot(Instant.ofEpochMilli(entity.epochMillis))
+                }.getOrNull() ?: continue
+
+                val merged = HealthContextBackfillPolicy.mergeForBackfill(existing, fresh)
+                if (merged != existing) {
+                    checkInDao.updateHealthContext(
+                        id = entity.id,
+                        sleepMinutes = merged.sleepDurationMinutes,
+                        hrvMs = merged.hrvRmssdMs,
+                        restingHrBpm = merged.restingHrBpm,
+                        stepsToday = merged.stepsToday,
+                        drinksToday = merged.drinksToday,
+                        drinksYesterday = merged.drinksYesterday
+                    )
+                    updatedCount++
+                }
+            }
+            updatedCount
+        }
+    }
 
     suspend fun getAllSnapshot(): List<CheckIn> = checkInDao.getAllSnapshot().map { it.toDomain() }
 
@@ -152,7 +225,6 @@ class CheckInRepository(
             CustomTagEntity(category = category.name, name = trimmed)
         )
         if (rowId != -1L) {
-            settingsRepository.markBackupDirty()
             return true
         }
         return false
@@ -165,7 +237,6 @@ class CheckInRepository(
             customTagDao.updateName(id, trimmed)
         }.fold(
             onSuccess = {
-                settingsRepository.markBackupDirty()
                 true
             },
             onFailure = { false }
@@ -174,11 +245,11 @@ class CheckInRepository(
 
     suspend fun deleteCustomTag(id: Long) {
         customTagDao.deleteById(id)
-        settingsRepository.markBackupDirty()
     }
 
-    suspend fun restoreFromBackup(payload: ValenceBackupPayload): Int {
+    suspend fun restoreFromBackup(payload: ValenceBackupPayload): RestoreSummary {
         val domainCheckIns = payload.checkIns.mapNotNull { it.toDomainOrNull() }
+        val skippedCount = payload.checkIns.size - domainCheckIns.size
         val tagEntities = buildList {
             payload.tags.who.forEach { name ->
                 val trimmed = name.trim()
@@ -202,8 +273,8 @@ class CheckInRepository(
                 customTagDao.insertAllIgnore(tagEntities)
             }
         }
-        settingsRepository.markBackupDirty()
-        return domainCheckIns.size
+        onCheckInsChanged()
+        return RestoreSummary(restoredCount = domainCheckIns.size, skippedCount = skippedCount)
     }
 
     private fun formatZoneOffset(zonedDateTime: ZonedDateTime): String {

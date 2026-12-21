@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.valence.app.data.backup.DailyAutoBackupScheduler
 import com.valence.app.data.backup.SafBackupManager
 import com.valence.app.data.health.HealthConnectManager
 import com.valence.app.data.local.ValenceDatabase
@@ -12,6 +13,7 @@ import com.valence.app.data.notifications.NudgeNotificationHelper
 import com.valence.app.data.notifications.NudgeScheduler
 import com.valence.app.data.preferences.SettingsRepository
 import com.valence.app.data.repository.CheckInRepository
+import com.valence.app.ui.widget.ValenceQuickLogWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,14 +25,22 @@ class ValenceAppContainer(context: Context, val appScope: CoroutineScope) {
     val healthConnectManager: HealthConnectManager = HealthConnectManager(context)
     val checkInRepository: CheckInRepository = CheckInRepository(
         database = database,
-        settingsRepository = settingsRepository,
         healthConnectManager = healthConnectManager,
-        appScope = appScope
+        appScope = appScope,
+        onCheckInsChanged = {
+            appScope.launch {
+                runCatching { ValenceQuickLogWidgetUpdater.refreshAll(context) }
+            }
+        }
     )
     val safBackupManager: SafBackupManager = SafBackupManager(
         context = context,
-        checkInRepository = checkInRepository,
-        settingsRepository = settingsRepository
+        checkInRepository = checkInRepository
+    )
+    val dailyAutoBackupScheduler: DailyAutoBackupScheduler = DailyAutoBackupScheduler(
+        context = context,
+        settingsRepository = settingsRepository,
+        safBackupManager = safBackupManager
     )
     val nudgeScheduler: NudgeScheduler = NudgeScheduler(
         context = context,
@@ -52,12 +62,16 @@ class ValenceApplication : Application() {
         appScope.launch {
             container.checkInRepository.ensureDefaultTagsSeeded()
             container.nudgeScheduler.rescheduleIfNeeded()
+            container.dailyAutoBackupScheduler.syncSchedule()
         }
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onStop(owner: LifecycleOwner) {
+            override fun onStart(owner: LifecycleOwner) {
                 appScope.launch {
-                    container.safBackupManager.autoBackupIfNeeded()
+                    container.checkInRepository.backfillMissingHealthContext(
+                        daysBack = 3,
+                        force = false
+                    )
                 }
             }
         })

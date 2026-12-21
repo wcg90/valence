@@ -80,6 +80,7 @@ import java.time.format.DateTimeFormatter
 fun CheckInContextSheet(
     checkIn: CheckIn,
     allTags: List<CustomTag>,
+    isJustLogged: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (
         id: String,
@@ -128,62 +129,87 @@ fun CheckInContextSheet(
         containerColor = AmoledSurface,
         contentColor = MaterialTheme.colorScheme.onSurface
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Header with emotion badge + delete button
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = palette.container,
-                    modifier = Modifier
-                        .border(1.dp, palette.primary.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                        .clickable { showEmotionPicker = !showEmotionPicker }
+                // Header with emotion badge + instant Skip/Undo (just logged) or Delete button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = palette.container,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .border(1.dp, palette.primary.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                            .clickable { showEmotionPicker = !showEmotionPicker }
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .clip(CircleShape)
-                                .background(palette.primary)
-                        )
-                        Column {
-                            Text(
-                                text = selectedEmotion.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.primary)
                             )
-                            Text(
-                                text = "P:${selectedEmotion.pleasantness}  E:${selectedEmotion.energy} • Tap to change",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Column {
+                                Text(
+                                    text = selectedEmotion.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (isJustLogged) {
+                                        "Logged • Tap to change"
+                                    } else {
+                                        "P:${selectedEmotion.pleasantness}  E:${selectedEmotion.energy} • Tap to change"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    if (isJustLogged) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { onDelete(checkIn.id) }) {
+                                Text(
+                                    text = "Undo",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(onClick = onDismiss) {
+                                Text(
+                                    text = "Skip",
+                                    color = palette.vibrant,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    } else {
+                        IconButton(onClick = { confirmDelete = true }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Delete,
+                                contentDescription = "Delete check-in",
+                                tint = MaterialTheme.colorScheme.error
                             )
                         }
                     }
                 }
-
-                IconButton(onClick = { confirmDelete = true }) {
-                    Icon(
-                        imageVector = Icons.Outlined.Delete,
-                        contentDescription = "Delete check-in",
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
 
             if (showEmotionPicker) {
                 Surface(
@@ -317,17 +343,22 @@ fun CheckInContextSheet(
                 )
             )
 
-            HorizontalDivider(color = AmoledBorder)
+            }
 
+            // Pinned bottom action bar — always visible without scrolling
+            HorizontalDivider(color = AmoledBorder)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 12.dp, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedButton(
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Cancel")
+                    Text(if (isJustLogged) "Skip" else "Cancel")
                 }
                 Button(
                     onClick = {
@@ -347,7 +378,10 @@ fun CheckInContextSheet(
                         contentColor = palette.onTile
                     )
                 ) {
-                    Text("Save Context", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = if (isJustLogged) "Save Details" else "Save Context",
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
