@@ -15,6 +15,9 @@ interface CustomTagDao {
     @Query("SELECT * FROM custom_tags ORDER BY category ASC, id ASC")
     suspend fun getAllSnapshot(): List<CustomTagEntity>
 
+    @Query("SELECT * FROM custom_tags WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): CustomTagEntity?
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(tag: CustomTagEntity): Long
 

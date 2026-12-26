@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -44,6 +48,7 @@ import androidx.navigation.compose.rememberNavController
 import com.valence.app.ValenceAppContainer
 import com.valence.app.data.preferences.PickerMode
 import com.valence.app.data.preferences.UserSettings
+import com.valence.app.domain.analytics.DateRangeOption
 import com.valence.app.domain.model.CheckIn
 import com.valence.app.domain.model.Quadrant
 import com.valence.app.ui.components.CheckInContextSheet
@@ -122,6 +127,36 @@ fun ValenceApp(
             launchSingleTop = true
         }
     }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                logViewModel.refreshCurrentDate()
+                trendsViewModel.refreshCurrentDate()
+                historyViewModel.refreshCurrentDate()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val navigateToHistoryWithFilter: (Quadrant?, String?, String?, DateRangeOption) -> Unit =
+        { quadrant, emotionName, tag, range ->
+            historyViewModel.applyDrillDownFilter(
+                quadrant = quadrant,
+                emotionName = emotionName,
+                tag = tag,
+                dateRange = range
+            )
+            navController.navigate(ValenceTab.HISTORY.route) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
 
     LaunchedEffect(openLogSignal) {
         if (openLogSignal > 0) {
@@ -274,7 +309,8 @@ fun ValenceApp(
                             isEditingJustLogged = false
                             editingCheckIn = checkIn
                         },
-                        onOpenGeminiExport = { showGeminiExportDialog = true }
+                        onOpenGeminiExport = { showGeminiExportDialog = true },
+                        onDrillDownToHistory = navigateToHistoryWithFilter
                     )
                 }
 
@@ -312,6 +348,9 @@ fun ValenceApp(
                 onDismiss = {
                     editingCheckIn = null
                     isEditingJustLogged = false
+                },
+                onAddTag = { category, name ->
+                    container.checkInRepository.addOrGetExistingTag(category, name)
                 },
                 onSave = { id, emotion, timestampMillis, who, where, activity, note ->
                     scope.launch {

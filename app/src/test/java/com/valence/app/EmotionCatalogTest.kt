@@ -4,6 +4,7 @@ import com.valence.app.domain.catalog.EmotionCatalog
 import com.valence.app.domain.model.Quadrant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EmotionCatalogTest {
@@ -53,5 +54,15 @@ class EmotionCatalogTest {
         assertEquals("Excited", rows[0][5].name)
         assertEquals("Burned Out", rows[5][0].name)
         assertEquals("Peaceful", rows[5][5].name)
+    }
+
+    @Test
+    fun allEmotionsHaveNonBlankDescriptions() {
+        for (emotion in EmotionCatalog.allEmotions) {
+            assertTrue(
+                "Emotion ${emotion.name} should have a non-blank description",
+                emotion.description.isNotBlank()
+            )
+        }
     }
 }

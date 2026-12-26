@@ -3,9 +3,11 @@ package com.valence.app.ui.log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -24,14 +26,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +69,7 @@ fun LogScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
+    var inspectedEmotion by remember { mutableStateOf<Emotion?>(null) }
 
     if (state.selectedQuadrant != null) {
         BackHandler {
@@ -88,6 +97,10 @@ fun LogScreen(
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         viewModel.logEmotion(emotion, onLogged = onCheckInLogged)
                     },
+                    onEmotionLongPress = { emotion ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        inspectedEmotion = emotion
+                    },
                     modifier = Modifier.weight(1f)
                 )
             } else when (state.pickerMode) {
@@ -96,6 +109,10 @@ fun LogScreen(
                         onEmotionTap = { emotion ->
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             viewModel.logEmotion(emotion, onLogged = onCheckInLogged)
+                        },
+                        onEmotionLongPress = { emotion ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            inspectedEmotion = emotion
                         },
                         modifier = Modifier.weight(1f)
                     )
@@ -113,11 +130,71 @@ fun LogScreen(
             }
         }
     }
+
+    inspectedEmotion?.let { emotion ->
+        val palette = QuadrantColors.palette(emotion.quadrant)
+        AlertDialog(
+            onDismissRequest = { inspectedEmotion = null },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(palette.primary)
+                    )
+                    Text(
+                        text = emotion.name,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${emotion.quadrant.label} • Pleasantness ${emotion.pleasantness}/6 • Energy ${emotion.energy}/6",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.vibrant
+                    )
+                    if (emotion.description.isNotBlank()) {
+                        Text(
+                            text = emotion.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        inspectedEmotion = null
+                        viewModel.logEmotion(emotion, onLogged = onCheckInLogged)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.primary,
+                        contentColor = palette.onTile
+                    )
+                ) {
+                    Text("Log ${emotion.name}", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { inspectedEmotion = null }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun UnifiedMoodMeterGrid(
     onEmotionTap: (Emotion) -> Unit,
+    onEmotionLongPress: (Emotion) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val rows = EmotionCatalog.unifiedGridRows
@@ -184,6 +261,7 @@ private fun UnifiedMoodMeterGrid(
                             emotion = emotion,
                             compact = true,
                             onClick = { onEmotionTap(emotion) },
+                            onLongClick = { onEmotionLongPress(emotion) },
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
@@ -327,6 +405,7 @@ private fun QuadrantDrilldownGrid(
     onBack: () -> Unit,
     onSwitchQuadrant: (Quadrant) -> Unit,
     onEmotionTap: (Emotion) -> Unit,
+    onEmotionLongPress: (Emotion) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val emotions = remember(quadrant) { EmotionCatalog.forQuadrant(quadrant) }
@@ -396,6 +475,7 @@ private fun QuadrantDrilldownGrid(
                             emotion = emotion,
                             compact = false,
                             onClick = { onEmotionTap(emotion) },
+                            onLongClick = { onEmotionLongPress(emotion) },
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
@@ -407,11 +487,13 @@ private fun QuadrantDrilldownGrid(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EmotionTile(
     emotion: Emotion,
     compact: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -430,10 +512,11 @@ private fun EmotionTile(
             .scale(scale)
             .clip(shape)
             .background(bgColor)
-            .clickable(
+            .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick
+                onClick = onClick,
+                onLongClick = onLongClick
             )
             .padding(horizontal = if (compact) 2.dp else 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center

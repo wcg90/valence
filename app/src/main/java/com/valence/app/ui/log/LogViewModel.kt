@@ -29,13 +29,15 @@ class LogViewModel(
 ) : ViewModel() {
 
     private val selectedQuadrant = MutableStateFlow<Quadrant?>(null)
+    private val currentDate = MutableStateFlow(LocalDate.now())
 
     val uiState: StateFlow<LogUiState> = combine(
         settingsRepository.settingsFlow,
         checkInRepository.allCheckInsFlow,
-        selectedQuadrant
-    ) { settings, checkIns, quadrant ->
-        val todayStr = LocalDate.now().toString()
+        selectedQuadrant,
+        currentDate
+    ) { settings, checkIns, quadrant, today ->
+        val todayStr = today.toString()
         val todayCount = checkIns.count { it.logicalDate == todayStr }
         LogUiState(
             pickerMode = settings.pickerMode,
@@ -47,6 +49,13 @@ class LogViewModel(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = LogUiState()
     )
+
+    fun refreshCurrentDate() {
+        val now = LocalDate.now()
+        if (currentDate.value != now) {
+            currentDate.value = now
+        }
+    }
 
     fun togglePickerMode() {
         viewModelScope.launch {

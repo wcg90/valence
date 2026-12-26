@@ -32,6 +32,7 @@ data class SettingsUiState(
     val healthStatus: HealthConnectStatus = HealthConnectStatus(HealthConnectAvailability.UNAVAILABLE),
     val canScheduleExactAlarms: Boolean = true,
     val isBackupRunning: Boolean = false,
+    val isHealthBackfillRunning: Boolean = false,
     val transientMessage: String? = null
 )
 
@@ -48,6 +49,7 @@ class SettingsViewModel(
         HealthConnectStatus(healthConnectManager.getAvailability())
     )
     private val isBackupRunning = MutableStateFlow(false)
+    private val isHealthBackfillRunning = MutableStateFlow(false)
     private val transientMessage = MutableStateFlow<String?>(null)
     private val canExactAlarms = MutableStateFlow(nudgeScheduler.canScheduleExactAlarms())
 
@@ -56,8 +58,13 @@ class SettingsViewModel(
         checkInRepository.customTagsFlow,
         checkInRepository.allCheckInsFlow,
         healthStatus,
-        combine(canExactAlarms, isBackupRunning, transientMessage) { exact, running, msg ->
-            Triple(exact, running, msg)
+        combine(
+            canExactAlarms,
+            isBackupRunning,
+            isHealthBackfillRunning,
+            transientMessage
+        ) { exact, running, healthRunning, msg ->
+            SettingsExtras(exact, running, healthRunning, msg)
         }
     ) { settings, tags, checkIns, hc, extras ->
         SettingsUiState(
@@ -65,14 +72,22 @@ class SettingsViewModel(
             tags = tags,
             allCheckIns = checkIns,
             healthStatus = hc,
-            canScheduleExactAlarms = extras.first,
-            isBackupRunning = extras.second,
-            transientMessage = extras.third
+            canScheduleExactAlarms = extras.canScheduleExactAlarms,
+            isBackupRunning = extras.isBackupRunning,
+            isHealthBackfillRunning = extras.isHealthBackfillRunning,
+            transientMessage = extras.transientMessage
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = SettingsUiState()
+    )
+
+    private data class SettingsExtras(
+        val canScheduleExactAlarms: Boolean,
+        val isBackupRunning: Boolean,
+        val isHealthBackfillRunning: Boolean,
+        val transientMessage: String?
     )
 
     init {
@@ -88,6 +103,29 @@ class SettingsViewModel(
 
     fun clearMessage() {
         transientMessage.value = null
+    }
+
+    fun runManualHealthBackfill(daysBack: Int = 30) {
+        if (isHealthBackfillRunning.value) return
+        viewModelScope.launch {
+            isHealthBackfillRunning.value = true
+            try {
+                val updated = checkInRepository.backfillMissingHealthContext(
+                    daysBack = daysBack,
+                    force = true,
+                    limit = 500
+                )
+                transientMessage.value = if (updated > 0) {
+                    "Updated health data on $updated check-in(s)"
+                } else {
+                    "All check-ins from the last ${daysBack}d are already up to date"
+                }
+            } catch (err: Exception) {
+                transientMessage.value = "Health sync failed: ${err.message ?: "Unknown error"}"
+            } finally {
+                isHealthBackfillRunning.value = false
+            }
+        }
     }
 
     fun setPickerMode(mode: PickerMode) {

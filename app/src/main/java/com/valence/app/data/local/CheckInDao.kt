@@ -51,7 +51,7 @@ interface CheckInDao {
     )
     suspend fun getRecentMissingHealthContext(
         sinceEpochMillis: Long,
-        limit: Int = 50
+        limit: Int = 500
     ): List<CheckInEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

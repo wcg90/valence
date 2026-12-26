@@ -20,10 +20,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
@@ -51,12 +54,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.valence.app.domain.catalog.EmotionCatalog
 import com.valence.app.domain.model.CheckIn
 import com.valence.app.domain.model.CustomTag
@@ -82,6 +87,7 @@ fun CheckInContextSheet(
     allTags: List<CustomTag>,
     isJustLogged: Boolean = false,
     onDismiss: () -> Unit,
+    onAddTag: suspend (TagCategory, String) -> String? = { _, name -> name.trim().takeIf { it.isNotEmpty() } },
     onSave: (
         id: String,
         emotion: Emotion,
@@ -115,6 +121,9 @@ fun CheckInContextSheet(
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var addingTagCategory by remember { mutableStateOf<TagCategory?>(null) }
+    var newTagInput by remember { mutableStateOf("") }
+    val sheetScope = rememberCoroutineScope()
 
     val zone = ZoneId.systemDefault()
     val zoned = Instant.ofEpochMilli(timestampMillis).atZone(zone)
@@ -306,6 +315,10 @@ fun CheckInContextSheet(
                 accentColor = palette.vibrant,
                 onToggle = { tag ->
                     selectedWho = if (tag in selectedWho) selectedWho - tag else selectedWho + tag
+                },
+                onAddClick = {
+                    newTagInput = ""
+                    addingTagCategory = TagCategory.WHO
                 }
             )
             TagCategorySection(
@@ -315,6 +328,10 @@ fun CheckInContextSheet(
                 accentColor = palette.vibrant,
                 onToggle = { tag ->
                     selectedWhere = if (tag in selectedWhere) selectedWhere - tag else selectedWhere + tag
+                },
+                onAddClick = {
+                    newTagInput = ""
+                    addingTagCategory = TagCategory.WHERE
                 }
             )
             TagCategorySection(
@@ -324,6 +341,10 @@ fun CheckInContextSheet(
                 accentColor = palette.vibrant,
                 onToggle = { tag ->
                     selectedActivity = if (tag in selectedActivity) selectedActivity - tag else selectedActivity + tag
+                },
+                onAddClick = {
+                    newTagInput = ""
+                    addingTagCategory = TagCategory.ACTIVITY
                 }
             )
 
@@ -460,6 +481,44 @@ fun CheckInContextSheet(
             }
         )
     }
+
+    addingTagCategory?.let { category ->
+        AlertDialog(
+            onDismissRequest = { addingTagCategory = null },
+            title = { Text("Add ${category.label} Tag") },
+            text = {
+                OutlinedTextField(
+                    value = newTagInput,
+                    onValueChange = { newTagInput = it },
+                    placeholder = { Text("Tag name...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val candidate = newTagInput
+                        addingTagCategory = null
+                        sheetScope.launch {
+                            val savedName = onAddTag(category, candidate)
+                            if (!savedName.isNullOrBlank()) {
+                                when (category) {
+                                    TagCategory.WHO -> selectedWho = selectedWho + savedName
+                                    TagCategory.WHERE -> selectedWhere = selectedWhere + savedName
+                                    TagCategory.ACTIVITY -> selectedActivity = selectedActivity + savedName
+                                }
+                            }
+                        }
+                    },
+                    enabled = newTagInput.isNotBlank()
+                ) { Text("Add") }
+            },
+            dismissButton = {
+                TextButton(onClick = { addingTagCategory = null }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -469,7 +528,8 @@ private fun TagCategorySection(
     tags: List<String>,
     selected: Set<String>,
     accentColor: androidx.compose.ui.graphics.Color,
-    onToggle: (String) -> Unit
+    onToggle: (String) -> Unit,
+    onAddClick: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
@@ -499,6 +559,25 @@ private fun TagCategorySection(
                     )
                 )
             }
+            AssistChip(
+                onClick = onAddClick,
+                label = { Text("Add") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = "Add $title tag",
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                colors = AssistChipDefaults.assistChipColors(
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    leadingIconContentColor = accentColor
+                ),
+                border = AssistChipDefaults.assistChipBorder(
+                    enabled = true,
+                    borderColor = AmoledBorder
+                )
+            )
         }
     }
 }

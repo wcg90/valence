@@ -3,10 +3,12 @@ package com.valence.app.domain.analytics
 import com.valence.app.domain.model.CheckIn
 import com.valence.app.domain.model.Quadrant
 import com.valence.app.domain.model.TagCategory
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneOffset
+import kotlin.math.roundToInt
 
 enum class DateRangeOption(val label: String, val days: Long?) {
     DAYS_7("7D", 7),
@@ -61,6 +63,51 @@ data class TagCorrelation(
     val avgPleasantness: Float,
     val avgEnergy: Float,
     val dominantQuadrant: Quadrant
+)
+
+data class RollingAveragePoint(
+    val date: LocalDate,
+    val avgEnergy: Float,
+    val avgPleasantness: Float,
+    val dayCount: Int
+)
+
+data class EmotionFrequency(
+    val emotionName: String,
+    val quadrant: Quadrant,
+    val count: Int,
+    val percentage: Float
+)
+
+data class DayOfWeekStats(
+    val dayOfWeek: DayOfWeek,
+    val count: Int,
+    val avgPleasantness: Float,
+    val avgEnergy: Float,
+    val dominantQuadrant: Quadrant?
+)
+
+data class WeekdayWeekendSummary(
+    val weekdayCount: Int = 0,
+    val weekdayAvgP: Float = 0f,
+    val weekdayAvgE: Float = 0f,
+    val weekendCount: Int = 0,
+    val weekendAvgP: Float = 0f,
+    val weekendAvgE: Float = 0f
+)
+
+data class HealthBucketStats(
+    val label: String,
+    val count: Int,
+    val avgPleasantness: Float,
+    val avgEnergy: Float
+)
+
+data class HealthMoodComparison(
+    val metricTitle: String,
+    val lowBucket: HealthBucketStats,
+    val highBucket: HealthBucketStats,
+    val totalSamples: Int
 )
 
 object AnalyticsCalculator {
@@ -202,6 +249,246 @@ object AnalyticsCalculator {
             }
             .sortedWith(compareByDescending<TagCorrelation> { it.count }.thenBy { it.tag })
             .take(limit)
+    }
+
+    fun computeRollingAverages(
+        dailyPoints: List<DailyAveragePoint>,
+        windowDays: Int = 7
+    ): List<RollingAveragePoint> {
+        if (dailyPoints.isEmpty()) return emptyList()
+        val sorted = dailyPoints.sortedBy { it.date }
+        val safeWindow = windowDays.coerceAtLeast(1).toLong()
+        return sorted.mapIndexed { idx, pt ->
+            val cutoff = pt.date.minusDays(safeWindow - 1L)
+            val window = sorted.subList(0, idx + 1).filter { !it.date.isBefore(cutoff) }
+            RollingAveragePoint(
+                date = pt.date,
+                avgEnergy = window.map { it.avgEnergy.toDouble() }.average().toFloat(),
+                avgPleasantness = window.map { it.avgPleasantness.toDouble() }.average().toFloat(),
+                dayCount = window.size
+            )
+        }
+    }
+
+    fun computeTopEmotions(
+        checkIns: List<CheckIn>,
+        limit: Int = 8
+    ): List<EmotionFrequency> {
+        if (checkIns.isEmpty()) return emptyList()
+        val total = checkIns.size.toFloat()
+        return checkIns
+            .groupBy { it.emotionName }
+            .entries
+            .map { (name, items) ->
+                EmotionFrequency(
+                    emotionName = name,
+                    quadrant = items.first().quadrant,
+                    count = items.size,
+                    percentage = (items.size.toFloat() / total) * 100f
+                )
+            }
+            .sortedWith(compareByDescending<EmotionFrequency> { it.count }.thenBy { it.emotionName })
+            .take(limit)
+    }
+
+    private val sundayFirstDays = listOf(
+        DayOfWeek.SUNDAY,
+        DayOfWeek.MONDAY,
+        DayOfWeek.TUESDAY,
+        DayOfWeek.WEDNESDAY,
+        DayOfWeek.THURSDAY,
+        DayOfWeek.FRIDAY,
+        DayOfWeek.SATURDAY
+    )
+
+    private val weekendDays = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)
+
+    fun computeDayOfWeekStats(checkIns: List<CheckIn>): List<DayOfWeekStats> {
+        val grouped = checkIns
+            .mapNotNull { item ->
+                val dow = runCatching { LocalDate.parse(item.logicalDate).dayOfWeek }.getOrNull()
+                if (dow != null) dow to item else null
+            }
+            .groupBy({ it.first }, { it.second })
+
+        return sundayFirstDays.map { dow ->
+            val items = grouped[dow].orEmpty()
+            if (items.isEmpty()) {
+                DayOfWeekStats(
+                    dayOfWeek = dow,
+                    count = 0,
+                    avgPleasantness = 0f,
+                    avgEnergy = 0f,
+                    dominantQuadrant = null
+                )
+            } else {
+                val dominant = items.groupingBy { it.quadrant }.eachCount()
+                    .maxByOrNull { it.value }?.key
+                DayOfWeekStats(
+                    dayOfWeek = dow,
+                    count = items.size,
+                    avgPleasantness = items.map { it.pleasantnessScore }.average().toFloat(),
+                    avgEnergy = items.map { it.energyScore }.average().toFloat(),
+                    dominantQuadrant = dominant
+                )
+            }
+        }
+    }
+
+    fun computeWeekdayWeekendSummary(checkIns: List<CheckIn>): WeekdayWeekendSummary {
+        val withDates = checkIns.mapNotNull { item ->
+            val dow = runCatching { LocalDate.parse(item.logicalDate).dayOfWeek }.getOrNull()
+            if (dow != null) dow to item else null
+        }
+        val (weekendPairs, weekdayPairs) = withDates.partition { it.first in weekendDays }
+        val weekdays = weekdayPairs.map { it.second }
+        val weekends = weekendPairs.map { it.second }
+        return WeekdayWeekendSummary(
+            weekdayCount = weekdays.size,
+            weekdayAvgP = if (weekdays.isEmpty()) 0f else weekdays.map { it.pleasantnessScore }.average().toFloat(),
+            weekdayAvgE = if (weekdays.isEmpty()) 0f else weekdays.map { it.energyScore }.average().toFloat(),
+            weekendCount = weekends.size,
+            weekendAvgP = if (weekends.isEmpty()) 0f else weekends.map { it.pleasantnessScore }.average().toFloat(),
+            weekendAvgE = if (weekends.isEmpty()) 0f else weekends.map { it.energyScore }.average().toFloat()
+        )
+    }
+
+    fun computeHealthMoodCorrelations(
+        checkIns: List<CheckIn>,
+        minSamples: Int = 3
+    ): List<HealthMoodComparison> {
+        val results = mutableListOf<HealthMoodComparison>()
+
+        // Sleep: fixed < 7h vs 7h+
+        buildFixedSplitComparison(
+            metricTitle = "Sleep",
+            samples = checkIns.mapNotNull { c ->
+                c.healthContext.sleepDurationMinutes?.let { it to c }
+            },
+            minSamples = minSamples,
+            lowLabel = "< 7h",
+            highLabel = "7h+",
+            isHigh = { it >= 420 }
+        )?.let(results::add)
+
+        // Alcohol (Today): 0 vs 1+
+        buildFixedSplitComparison(
+            metricTitle = "Alcohol (Today)",
+            samples = checkIns.mapNotNull { c ->
+                c.healthContext.drinksToday?.let { it to c }
+            },
+            minSamples = minSamples,
+            lowLabel = "0 drinks",
+            highLabel = "1+ drinks",
+            isHigh = { it >= 1 }
+        )?.let(results::add)
+
+        // Alcohol (Prev Day): 0 vs 1+
+        buildFixedSplitComparison(
+            metricTitle = "Alcohol (Prev Day)",
+            samples = checkIns.mapNotNull { c ->
+                c.healthContext.drinksYesterday?.let { it to c }
+            },
+            minSamples = minSamples,
+            lowLabel = "0 drinks",
+            highLabel = "1+ drinks",
+            isHigh = { it >= 1 }
+        )?.let(results::add)
+
+        // Steps: fixed < 6k vs 6k+
+        buildFixedSplitComparison(
+            metricTitle = "Steps",
+            samples = checkIns.mapNotNull { c ->
+                c.healthContext.stepsToday?.let { it to c }
+            },
+            minSamples = minSamples,
+            lowLabel = "< 6k",
+            highLabel = "6k+",
+            isHigh = { it >= 6000 }
+        )?.let(results::add)
+
+        // HRV (RMSSD): personal median split
+        val hrvSamples = checkIns.mapNotNull { c ->
+            c.healthContext.hrvRmssdMs?.let { it to c }
+        }
+        if (hrvSamples.size >= minSamples) {
+            val median = computeMedian(hrvSamples.map { it.first })
+            val rounded = median.roundToInt()
+            val (high, low) = hrvSamples.partition { it.first >= median }
+            results.add(
+                HealthMoodComparison(
+                    metricTitle = "HRV (RMSSD)",
+                    lowBucket = buildHealthBucket("< $rounded ms", low.map { it.second }),
+                    highBucket = buildHealthBucket("≥ $rounded ms", high.map { it.second }),
+                    totalSamples = hrvSamples.size
+                )
+            )
+        }
+
+        // Resting HR: personal median split
+        val rhrSamples = checkIns.mapNotNull { c ->
+            c.healthContext.restingHrBpm?.let { it.toDouble() to c }
+        }
+        if (rhrSamples.size >= minSamples) {
+            val median = computeMedian(rhrSamples.map { it.first })
+            val rounded = median.roundToInt()
+            val (high, low) = rhrSamples.partition { it.first >= median }
+            results.add(
+                HealthMoodComparison(
+                    metricTitle = "Resting HR",
+                    lowBucket = buildHealthBucket("< $rounded bpm", low.map { it.second }),
+                    highBucket = buildHealthBucket("≥ $rounded bpm", high.map { it.second }),
+                    totalSamples = rhrSamples.size
+                )
+            )
+        }
+
+        return results
+    }
+
+    private fun buildFixedSplitComparison(
+        metricTitle: String,
+        samples: List<Pair<Int, CheckIn>>,
+        minSamples: Int,
+        lowLabel: String,
+        highLabel: String,
+        isHigh: (Int) -> Boolean
+    ): HealthMoodComparison? {
+        if (samples.size < minSamples) return null
+        val (high, low) = samples.partition { isHigh(it.first) }
+        return HealthMoodComparison(
+            metricTitle = metricTitle,
+            lowBucket = buildHealthBucket(lowLabel, low.map { it.second }),
+            highBucket = buildHealthBucket(highLabel, high.map { it.second }),
+            totalSamples = samples.size
+        )
+    }
+
+    private fun buildHealthBucket(label: String, items: List<CheckIn>): HealthBucketStats {
+        if (items.isEmpty()) {
+            return HealthBucketStats(
+                label = label,
+                count = 0,
+                avgPleasantness = 0f,
+                avgEnergy = 0f
+            )
+        }
+        return HealthBucketStats(
+            label = label,
+            count = items.size,
+            avgPleasantness = items.map { it.pleasantnessScore }.average().toFloat(),
+            avgEnergy = items.map { it.energyScore }.average().toFloat()
+        )
+    }
+
+    private fun computeMedian(values: List<Double>): Double {
+        val sorted = values.sorted()
+        val mid = sorted.size / 2
+        return if (sorted.size % 2 == 0) {
+            (sorted[mid - 1] + sorted[mid]) / 2.0
+        } else {
+            sorted[mid]
+        }
     }
 
     private fun resolveLocalHour(checkIn: CheckIn): Int {

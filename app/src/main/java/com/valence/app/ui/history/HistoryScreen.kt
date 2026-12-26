@@ -3,6 +3,7 @@ package com.valence.app.ui.history
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,14 +21,29 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.valence.app.domain.model.CheckIn
+import com.valence.app.domain.model.Quadrant
 import com.valence.app.ui.theme.AmoledBlack
 import com.valence.app.ui.theme.AmoledBorder
 import com.valence.app.ui.theme.AmoledSurface
@@ -47,6 +63,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HistoryScreen(
     viewModel: HistoryViewModel,
@@ -54,6 +71,7 @@ fun HistoryScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var showTagPickerDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -61,7 +79,171 @@ fun HistoryScreen(
             .background(AmoledBlack)
             .padding(horizontal = 16.dp)
     ) {
-        if (state.groups.isEmpty()) {
+        if (state.totalCount > 0 || state.filter.isActive) {
+            OutlinedTextField(
+                value = state.filter.query,
+                onValueChange = { viewModel.setSearchQuery(it) },
+                placeholder = { Text("Search emotions, notes, or tags...") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = "Search",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                trailingIcon = {
+                    if (state.filter.query.isNotEmpty()) {
+                        IconButton(onClick = { viewModel.setSearchQuery("") }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Clear search",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = AmoledSurface,
+                    unfocusedContainerColor = AmoledSurface,
+                    unfocusedBorderColor = AmoledBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(top = 8.dp, bottom = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                state.filter.dateRange?.let { range ->
+                    FilterChip(
+                        selected = true,
+                        onClick = { viewModel.setDateRangeFilter(null) },
+                        label = { Text("Range: ${range.label}") },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Remove range filter",
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    )
+                }
+
+                state.filter.emotionName?.let { emotion ->
+                    FilterChip(
+                        selected = true,
+                        onClick = { viewModel.setEmotionFilter(null) },
+                        label = { Text("Emotion: $emotion") },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Remove emotion filter",
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    )
+                }
+
+                val activeTag = state.filter.tag
+                FilterChip(
+                    selected = activeTag != null,
+                    onClick = {
+                        if (activeTag != null) {
+                            viewModel.setTagFilter(null)
+                        } else {
+                            showTagPickerDialog = true
+                        }
+                    },
+                    label = { Text(if (activeTag != null) "Tag: $activeTag" else "Tag") },
+                    trailingIcon = if (activeTag != null) {
+                        {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Remove tag filter",
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    } else null,
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                )
+
+                Quadrant.entries.forEach { quadrant ->
+                    val palette = QuadrantColors.palette(quadrant)
+                    val selected = state.filter.quadrant == quadrant
+                    FilterChip(
+                        selected = selected,
+                        onClick = { viewModel.toggleQuadrant(quadrant) },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.primary)
+                            )
+                        },
+                        label = { Text(quadrant.shortLabel) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = palette.container,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = AmoledBorder,
+                            selectedBorderColor = palette.primary
+                        )
+                    )
+                }
+
+                FilterChip(
+                    selected = state.filter.hasNoteOnly,
+                    onClick = { viewModel.toggleHasNoteOnly() },
+                    label = { Text("Has Note") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                )
+            }
+
+            if (state.filter.isActive) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Showing ${state.filteredCount} of ${state.totalCount} check-ins",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(onClick = { viewModel.clearAllFilters() }) {
+                        Text("Clear")
+                    }
+                }
+            }
+        }
+
+        if (state.totalCount == 0) {
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -82,6 +264,27 @@ fun HistoryScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        } else if (state.groups.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "No matching check-ins",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    TextButton(onClick = { viewModel.clearAllFilters() }) {
+                        Text("Clear filters")
+                    }
                 }
             }
         } else {
@@ -111,6 +314,45 @@ fun HistoryScreen(
                 }
             }
         }
+    }
+
+    if (showTagPickerDialog) {
+        AlertDialog(
+            onDismissRequest = { showTagPickerDialog = false },
+            title = { Text("Filter by Tag") },
+            text = {
+                if (state.availableTags.isEmpty()) {
+                    Text(
+                        text = "No tags found yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            state.availableTags.forEach { tag ->
+                                FilterChip(
+                                    selected = state.filter.tag.equals(tag, ignoreCase = true),
+                                    onClick = {
+                                        viewModel.setTagFilter(tag)
+                                        showTagPickerDialog = false
+                                    },
+                                    label = { Text(tag) }
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTagPickerDialog = false }) {
+                    Text("Close")
+                }
+            }
+        )
     }
 }
 

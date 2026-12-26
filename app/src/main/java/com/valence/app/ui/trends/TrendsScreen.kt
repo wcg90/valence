@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -53,6 +56,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -60,9 +64,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.valence.app.domain.analytics.CalendarDaySummary
 import com.valence.app.domain.analytics.DailyAveragePoint
 import com.valence.app.domain.analytics.DateRangeOption
+import com.valence.app.domain.analytics.DayOfWeekStats
+import com.valence.app.domain.analytics.EmotionFrequency
+import com.valence.app.domain.analytics.HealthBucketStats
+import com.valence.app.domain.analytics.HealthMoodComparison
 import com.valence.app.domain.analytics.QuadrantBreakdown
+import com.valence.app.domain.analytics.RollingAveragePoint
 import com.valence.app.domain.analytics.TagCorrelation
 import com.valence.app.domain.analytics.TimeOfDayStats
+import com.valence.app.domain.analytics.WeekdayWeekendSummary
 import com.valence.app.domain.model.CheckIn
 import com.valence.app.domain.model.Quadrant
 import com.valence.app.ui.history.CheckInHistoryCard
@@ -76,7 +86,9 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
+import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,6 +96,12 @@ fun TrendsScreen(
     viewModel: TrendsViewModel,
     onEditCheckIn: (CheckIn) -> Unit,
     onOpenGeminiExport: () -> Unit,
+    onDrillDownToHistory: (
+        quadrant: Quadrant?,
+        emotionName: String?,
+        tag: String?,
+        range: DateRangeOption
+    ) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -140,6 +158,8 @@ fun TrendsScreen(
             item(key = "calendar_heatmap") {
                 CalendarHeatmapCard(
                     month = state.selectedMonth,
+                    today = state.today,
+                    canGoNextMonth = state.canGoNextMonth,
                     daySummaries = state.calendarDays,
                     onPreviousMonth = { viewModel.previousMonth() },
                     onNextMonth = { viewModel.nextMonth() },
@@ -150,13 +170,41 @@ fun TrendsScreen(
             item(key = "quadrant_breakdown") {
                 QuadrantBreakdownCard(
                     breakdown = state.quadrantBreakdown,
-                    rangeLabel = state.selectedRange.label
+                    rangeLabel = state.selectedRange.label,
+                    onQuadrantTap = { quadrant ->
+                        onDrillDownToHistory(quadrant, null, null, state.selectedRange)
+                    }
                 )
             }
 
             item(key = "trend_chart") {
                 EnergyPleasantnessChartCard(
-                    points = state.dailyAverages
+                    points = state.dailyAverages,
+                    rollingPoints = state.rollingAverages
+                )
+            }
+
+            item(key = "health_correlations") {
+                HealthMoodCorrelationsCard(
+                    comparisons = state.healthCorrelations,
+                    rangeLabel = state.selectedRange.label
+                )
+            }
+
+            item(key = "top_emotions") {
+                TopEmotionsCard(
+                    emotions = state.topEmotions,
+                    rangeLabel = state.selectedRange.label,
+                    onEmotionTap = { emotionName ->
+                        onDrillDownToHistory(null, emotionName, null, state.selectedRange)
+                    }
+                )
+            }
+
+            item(key = "day_of_week") {
+                DayOfWeekCard(
+                    stats = state.dayOfWeekStats,
+                    summary = state.weekdayWeekendSummary
                 )
             }
 
@@ -165,7 +213,12 @@ fun TrendsScreen(
             }
 
             item(key = "tag_correlations") {
-                TagCorrelationsCard(correlations = state.tagCorrelations)
+                TagCorrelationsCard(
+                    correlations = state.tagCorrelations,
+                    onTagTap = { tag ->
+                        onDrillDownToHistory(null, null, tag, state.selectedRange)
+                    }
+                )
             }
         }
     }
@@ -247,6 +300,8 @@ private fun TrendsSectionCard(
 @Composable
 private fun CalendarHeatmapCard(
     month: YearMonth,
+    today: LocalDate,
+    canGoNextMonth: Boolean,
     daySummaries: Map<LocalDate, CalendarDaySummary>,
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
@@ -259,7 +314,6 @@ private fun CalendarHeatmapCard(
     val totalDays = month.lengthOfMonth()
     val totalCells = ((leadingBlanks + totalDays + 6) / 7) * 7
     val weeks = totalCells / 7
-    val today = LocalDate.now()
 
     TrendsSectionCard(title = "Calendar Heatmap") {
         Row(
@@ -275,12 +329,14 @@ private fun CalendarHeatmapCard(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
-            IconButton(onClick = onNextMonth) {
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "Next month")
+            IconButton(onClick = onNextMonth, enabled = canGoNextMonth) {
+                Icon(
+                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = "Next month"
+                )
             }
         }
 
-        // Day-of-week header
         val weekdayLabels = listOf(
             DayOfWeek.SUNDAY,
             DayOfWeek.MONDAY,
@@ -409,18 +465,22 @@ private fun CalendarDayCell(
 @Composable
 private fun QuadrantBreakdownCard(
     breakdown: QuadrantBreakdown,
-    rangeLabel: String
+    rangeLabel: String,
+    onQuadrantTap: (Quadrant) -> Unit
 ) {
     TrendsSectionCard(
         title = "Quadrant Breakdown",
-        subtitle = "${breakdown.totalCount} check-ins ($rangeLabel)"
+        subtitle = if (breakdown.totalCount > 0) {
+            "${breakdown.totalCount} check-ins ($rangeLabel) • Tap a quadrant to filter"
+        } else {
+            "${breakdown.totalCount} check-ins ($rangeLabel)"
+        }
     ) {
         if (breakdown.totalCount == 0) {
             EmptyAnalyticsMessage("Log check-ins to see your quadrant distribution.")
             return@TrendsSectionCard
         }
 
-        // Stacked horizontal bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -437,6 +497,7 @@ private fun QuadrantBreakdownCard(
                             .weight(slice.count.toFloat())
                             .fillMaxHeight()
                             .background(QuadrantColors.palette(slice.quadrant).primary)
+                            .clickable { onQuadrantTap(slice.quadrant) }
                     )
                 }
         }
@@ -454,6 +515,7 @@ private fun QuadrantBreakdownCard(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(AmoledSurfaceHigh)
+                                .clickable(enabled = slice.count > 0) { onQuadrantTap(slice.quadrant) }
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -489,30 +551,122 @@ private fun QuadrantBreakdownCard(
 
 @Composable
 private fun EnergyPleasantnessChartCard(
-    points: List<DailyAveragePoint>
+    points: List<DailyAveragePoint>,
+    rollingPoints: List<RollingAveragePoint>
 ) {
     val energyColor = Color(0xFFFFB300)
     val pleasantnessColor = Color(0xFF29B6F6)
     val dateFmt = remember { DateTimeFormatter.ofPattern("M/d") }
+    val detailDateFmt = remember { DateTimeFormatter.ofPattern("MMM d") }
+    var showRollingAvg by remember { mutableStateOf(false) }
+    var selectedIndex by remember(points) { mutableStateOf<Int?>(null) }
 
     TrendsSectionCard(
         title = "Energy & Pleasantness",
-        subtitle = "Daily average scores (1–6)"
+        subtitle = "Calendar-spaced daily averages (1–6) • Tap chart to inspect"
     ) {
         if (points.isEmpty()) {
             EmptyAnalyticsMessage("Not enough data points in this range.")
             return@TrendsSectionCard
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            LegendDot(color = pleasantnessColor, label = "Pleasantness")
-            LegendDot(color = energyColor, label = "Energy")
+        val firstDate = points.first().date
+        val lastDate = points.last().date
+        val totalSpanDays = ChronoUnit.DAYS.between(firstDate, lastDate).coerceAtLeast(1L)
+
+        fun fractionForDate(date: LocalDate): Float {
+            return if (points.size == 1) {
+                0.5f
+            } else {
+                ChronoUnit.DAYS.between(firstDate, date).toFloat() / totalSpanDays.toFloat()
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                LegendDot(color = pleasantnessColor, label = "Pleasantness")
+                LegendDot(color = energyColor, label = "Energy")
+            }
+            FilterChip(
+                selected = showRollingAvg,
+                onClick = { showRollingAvg = !showRollingAvg },
+                label = { Text("7D Avg", style = MaterialTheme.typography.labelSmall) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            )
+        }
+
+        val activeIdx = selectedIndex?.takeIf { it in points.indices }
+        if (activeIdx != null) {
+            val pt = points[activeIdx]
+            val rolling = rollingPoints.getOrNull(activeIdx)
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = AmoledSurfaceHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, AmoledBorder, RoundedCornerShape(10.dp))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "%s • P %.1f • E %.1f (%d)",
+                                pt.date.format(detailDateFmt),
+                                pt.avgPleasantness,
+                                pt.avgEnergy,
+                                pt.count
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (showRollingAvg && rolling != null) {
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "7D avg: P %.1f • E %.1f (%dd)",
+                                    rolling.avgPleasantness,
+                                    rolling.avgEnergy,
+                                    rolling.dayCount
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { selectedIndex = null },
+                        modifier = Modifier.size(24.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Clear selection",
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
         }
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(170.dp),
+                .height(175.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(
@@ -530,16 +684,42 @@ private fun EnergyPleasantnessChartCard(
                 }
             }
 
+            fun findNearestIndex(touchX: Float, widthPx: Float): Int {
+                if (points.size <= 1 || widthPx <= 0f) return 0
+                var bestIdx = 0
+                var bestDist = Float.MAX_VALUE
+                points.forEachIndexed { idx, pt ->
+                    val px = fractionForDate(pt.date) * widthPx
+                    val dist = abs(touchX - px)
+                    if (dist < bestDist) {
+                        bestDist = dist
+                        bestIdx = idx
+                    }
+                }
+                return bestIdx
+            }
+
             Canvas(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
                     .padding(vertical = 6.dp)
+                    .pointerInput(points) {
+                        detectTapGestures { offset ->
+                            val nearest = findNearestIndex(offset.x, size.width.toFloat())
+                            selectedIndex = if (selectedIndex == nearest) null else nearest
+                        }
+                    }
+                    .pointerInput(points) {
+                        detectHorizontalDragGestures { change, _ ->
+                            val nearest = findNearestIndex(change.position.x, size.width.toFloat())
+                            selectedIndex = nearest
+                        }
+                    }
             ) {
                 val w = size.width
                 val h = size.height
 
-                // Horizontal reference gridlines at 1, 2, 4, 6
                 val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
                 listOf(1f, 2f, 4f, 6f).forEach { score ->
                     val y = h - ((score - 1f) / 5f) * h
@@ -552,19 +732,32 @@ private fun EnergyPleasantnessChartCard(
                     )
                 }
 
-                fun xFor(index: Int): Float {
-                    return if (points.size == 1) w / 2f else (index.toFloat() / (points.size - 1)) * w
-                }
+                fun xFor(date: LocalDate): Float = fractionForDate(date) * w
 
                 fun yFor(score: Float): Float {
                     return h - ((score.coerceIn(1f, 6f) - 1f) / 5f) * h
                 }
 
+                // Vertical selection hairline
+                activeIdx?.let { idx ->
+                    val selX = xFor(points[idx].date)
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.35f),
+                        start = Offset(selX, 0f),
+                        end = Offset(selX, h),
+                        strokeWidth = 1.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                    )
+                }
+
+                val dailyAlpha = if (showRollingAvg && rollingPoints.size >= 2) 0.35f else 1f
+                val dailyStrokeWidth = if (showRollingAvg && rollingPoints.size >= 2) 1.75.dp.toPx() else 2.5.dp.toPx()
+
                 if (points.size >= 2) {
                     val pleasantPath = Path()
                     val energyPath = Path()
                     points.forEachIndexed { idx, pt ->
-                        val x = xFor(idx)
+                        val x = xFor(pt.date)
                         val py = yFor(pt.avgPleasantness)
                         val ey = yFor(pt.avgEnergy)
                         if (idx == 0) {
@@ -578,41 +771,93 @@ private fun EnergyPleasantnessChartCard(
 
                     drawPath(
                         path = pleasantPath,
-                        color = pleasantnessColor,
+                        color = pleasantnessColor.copy(alpha = dailyAlpha),
                         style = Stroke(
-                            width = 2.5.dp.toPx(),
+                            width = dailyStrokeWidth,
                             cap = StrokeCap.Round,
                             join = StrokeJoin.Round
                         )
                     )
                     drawPath(
                         path = energyPath,
-                        color = energyColor,
+                        color = energyColor.copy(alpha = dailyAlpha),
                         style = Stroke(
-                            width = 2.5.dp.toPx(),
+                            width = dailyStrokeWidth,
                             cap = StrokeCap.Round,
                             join = StrokeJoin.Round
                         )
                     )
                 }
 
-                // Draw dots at each daily point
-                points.forEachIndexed { idx, pt ->
-                    val x = xFor(idx)
-                    drawCircle(
+                // 7D rolling trendline overlay
+                if (showRollingAvg && rollingPoints.size >= 2) {
+                    val rollingPleasant = Path()
+                    val rollingEnergy = Path()
+                    rollingPoints.forEachIndexed { idx, rpt ->
+                        val x = xFor(rpt.date)
+                        val py = yFor(rpt.avgPleasantness)
+                        val ey = yFor(rpt.avgEnergy)
+                        if (idx == 0) {
+                            rollingPleasant.moveTo(x, py)
+                            rollingEnergy.moveTo(x, ey)
+                        } else {
+                            rollingPleasant.lineTo(x, py)
+                            rollingEnergy.lineTo(x, ey)
+                        }
+                    }
+                    drawPath(
+                        path = rollingPleasant,
                         color = pleasantnessColor,
-                        radius = 3.5.dp.toPx(),
-                        center = Offset(x, yFor(pt.avgPleasantness))
+                        style = Stroke(
+                            width = 3.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+                    drawPath(
+                        path = rollingEnergy,
+                        color = energyColor,
+                        style = Stroke(
+                            width = 3.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+                }
+
+                points.forEachIndexed { idx, pt ->
+                    val x = xFor(pt.date)
+                    val py = yFor(pt.avgPleasantness)
+                    val ey = yFor(pt.avgEnergy)
+                    val isSelected = idx == activeIdx
+                    val baseRadius = if (isSelected) 5.5.dp.toPx() else 3.2.dp.toPx()
+                    if (isSelected) {
+                        drawCircle(
+                            color = Color.White,
+                            radius = baseRadius + 2.dp.toPx(),
+                            center = Offset(x, py)
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = baseRadius + 2.dp.toPx(),
+                            center = Offset(x, ey)
+                        )
+                    }
+                    drawCircle(
+                        color = pleasantnessColor.copy(alpha = if (isSelected) 1f else dailyAlpha),
+                        radius = baseRadius,
+                        center = Offset(x, py)
                     )
                     drawCircle(
-                        color = energyColor,
-                        radius = 3.5.dp.toPx(),
-                        center = Offset(x, yFor(pt.avgEnergy))
+                        color = energyColor.copy(alpha = if (isSelected) 1f else dailyAlpha),
+                        radius = baseRadius,
+                        center = Offset(x, ey)
                     )
                 }
             }
         }
 
+        val midDate = firstDate.plusDays(totalSpanDays / 2L)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -620,22 +865,343 @@ private fun EnergyPleasantnessChartCard(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = points.first().date.format(dateFmt),
+                text = firstDate.format(dateFmt),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (points.size >= 3) {
+            if (points.size >= 2 && totalSpanDays >= 2L) {
                 Text(
-                    text = points[points.size / 2].date.format(dateFmt),
+                    text = midDate.format(dateFmt),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Text(
-                text = points.last().date.format(dateFmt),
+                text = lastDate.format(dateFmt),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+@Composable
+private fun HealthMoodCorrelationsCard(
+    comparisons: List<HealthMoodComparison>,
+    rangeLabel: String
+) {
+    TrendsSectionCard(
+        title = "Health & Mood",
+        subtitle = "Avg Pleasantness & Energy by biometric split ($rangeLabel)"
+    ) {
+        if (comparisons.isEmpty()) {
+            EmptyAnalyticsMessage(
+                "Connect Health Connect in Settings and log at least 3 check-ins with biometric data to see sleep, alcohol, steps, HRV, and RHR comparisons."
+            )
+            return@TrendsSectionCard
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            comparisons.forEach { comparison ->
+                val hasBoth = comparison.lowBucket.count > 0 && comparison.highBucket.count > 0
+                val deltaP = if (hasBoth) {
+                    comparison.highBucket.avgPleasantness - comparison.lowBucket.avgPleasantness
+                } else null
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(AmoledSurfaceHigh)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                text = comparison.metricTitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${comparison.totalSamples} check-ins",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        if (deltaP != null) {
+                            val positive = deltaP >= 0f
+                            val badgeBg = if (positive) {
+                                Color(0xFF1B5E20).copy(alpha = 0.55f)
+                            } else {
+                                Color(0xFFB71C1C).copy(alpha = 0.45f)
+                            }
+                            val badgeText = if (positive) Color(0xFFA5D6A7) else Color(0xFFEF9A9A)
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = badgeBg
+                            ) {
+                                Text(
+                                    text = String.format(Locale.US, "%+.1f P", deltaP),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = badgeText,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HealthBucketTile(
+                            bucket = comparison.lowBucket,
+                            modifier = Modifier.weight(1f)
+                        )
+                        HealthBucketTile(
+                            bucket = comparison.highBucket,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HealthBucketTile(
+    bucket: HealthBucketStats,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(AmoledSurface)
+            .border(1.dp, AmoledBorder, RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = bucket.label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "${bucket.count}x",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Text(
+            text = if (bucket.count > 0) {
+                String.format(Locale.US, "P %.1f · E %.1f", bucket.avgPleasantness, bucket.avgEnergy)
+            } else {
+                "—"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (bucket.count > 0) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
+        )
+    }
+}
+
+@Composable
+private fun TopEmotionsCard(
+    emotions: List<EmotionFrequency>,
+    rangeLabel: String,
+    onEmotionTap: (String) -> Unit
+) {
+    TrendsSectionCard(
+        title = "Top Emotions",
+        subtitle = "Most frequent emotions ($rangeLabel) • Tap to filter"
+    ) {
+        if (emotions.isEmpty()) {
+            EmptyAnalyticsMessage("Log check-ins to see your most frequent emotions.")
+            return@TrendsSectionCard
+        }
+
+        val maxCount = emotions.maxOf { it.count }.coerceAtLeast(1).toFloat()
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            emotions.forEach { item ->
+                val palette = QuadrantColors.palette(item.quadrant)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AmoledSurfaceHigh)
+                        .clickable { onEmotionTap(item.emotionName) }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.primary)
+                            )
+                            Text(
+                                text = item.emotionName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Text(
+                            text = String.format(Locale.US, "%d (%.0f%%)", item.count, item.percentage),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(AmoledSurface)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(fraction = (item.count.toFloat() / maxCount).coerceIn(0.04f, 1f))
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(palette.primary)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayOfWeekCard(
+    stats: List<DayOfWeekStats>,
+    summary: WeekdayWeekendSummary
+) {
+    val subtitle = when {
+        summary.weekdayCount > 0 && summary.weekendCount > 0 -> String.format(
+            Locale.US,
+            "Weekdays P %.1f · E %.1f  |  Weekends P %.1f · E %.1f",
+            summary.weekdayAvgP,
+            summary.weekdayAvgE,
+            summary.weekendAvgP,
+            summary.weekendAvgE
+        )
+        summary.weekdayCount > 0 -> String.format(
+            Locale.US,
+            "Weekdays P %.1f · E %.1f (%d)",
+            summary.weekdayAvgP,
+            summary.weekdayAvgE,
+            summary.weekdayCount
+        )
+        summary.weekendCount > 0 -> String.format(
+            Locale.US,
+            "Weekends P %.1f · E %.1f (%d)",
+            summary.weekendAvgP,
+            summary.weekendAvgE,
+            summary.weekendCount
+        )
+        else -> "Average Pleasantness by day of week"
+    }
+
+    TrendsSectionCard(
+        title = "Day of Week",
+        subtitle = subtitle
+    ) {
+        if (stats.all { it.count == 0 }) {
+            EmptyAnalyticsMessage("Log check-ins to reveal day-of-week patterns.")
+            return@TrendsSectionCard
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(126.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            stats.forEach { dayStat ->
+                val dayLabel = dayStat.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()).take(3)
+                val barColor = dayStat.dominantQuadrant?.let { QuadrantColors.palette(it).primary }
+                    ?: AmoledSurfaceHigh
+                val barFraction = if (dayStat.count > 0) {
+                    (dayStat.avgPleasantness / 6f).coerceIn(0.12f, 1f)
+                } else 0.04f
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Bottom
+                ) {
+                    Text(
+                        text = if (dayStat.count > 0) {
+                            String.format(Locale.US, "%.1f", dayStat.avgPleasantness)
+                        } else "—",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (dayStat.count > 0) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(AmoledSurfaceHigh),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .fillMaxHeight(fraction = barFraction)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(barColor)
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = dayLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${dayStat.count}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
     }
 }
@@ -706,10 +1272,13 @@ private fun TimeOfDayCard(stats: List<TimeOfDayStats>) {
 }
 
 @Composable
-private fun TagCorrelationsCard(correlations: List<TagCorrelation>) {
+private fun TagCorrelationsCard(
+    correlations: List<TagCorrelation>,
+    onTagTap: (String) -> Unit
+) {
     TrendsSectionCard(
         title = "Tag Correlations",
-        subtitle = "Most frequent Who / Where / Activity tags"
+        subtitle = "Most frequent Who / Where / Activity tags • Tap to filter"
     ) {
         if (correlations.isEmpty()) {
             EmptyAnalyticsMessage("Add context tags to check-ins to reveal mood correlations.")
@@ -724,6 +1293,7 @@ private fun TagCorrelationsCard(correlations: List<TagCorrelation>) {
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(AmoledSurfaceHigh)
+                        .clickable { onTagTap(corr.tag) }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -799,7 +1369,6 @@ private fun EmptyAnalyticsMessage(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(vertical = 8.dp)
+        color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }

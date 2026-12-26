@@ -155,9 +155,32 @@ class CheckInRepository(
     suspend fun countForDate(logicalDate: String): Int =
         checkInDao.countForLogicalDate(logicalDate)
 
+    companion object {
+        fun replaceTag(
+            tags: List<String>,
+            oldName: String,
+            newName: String
+        ): Pair<List<String>, Boolean> {
+            var changed = false
+            val replaced = tags.map { current ->
+                if (current.equals(oldName, ignoreCase = true) && current != newName) {
+                    changed = true
+                    newName
+                } else {
+                    current
+                }
+            }.distinct()
+            if (replaced.size != tags.size) {
+                changed = true
+            }
+            return replaced to changed
+        }
+    }
+
     suspend fun backfillMissingHealthContext(
         daysBack: Int = HealthContextBackfillPolicy.DEFAULT_BACKFILL_DAYS,
-        force: Boolean = false
+        force: Boolean = false,
+        limit: Int = 500
     ): Int = backfillMutex.withLock {
         withContext(Dispatchers.IO) {
             val nowMillis = System.currentTimeMillis()
@@ -177,7 +200,10 @@ class CheckInRepository(
 
             lastBackfillEpochMillis.set(nowMillis)
             val sinceMillis = Instant.now().minus(daysBack.toLong(), ChronoUnit.DAYS).toEpochMilli()
-            val candidates = checkInDao.getRecentMissingHealthContext(sinceEpochMillis = sinceMillis)
+            val candidates = checkInDao.getRecentMissingHealthContext(
+                sinceEpochMillis = sinceMillis,
+                limit = limit
+            )
             var updatedCount = 0
 
             for (entity in candidates) {
@@ -224,23 +250,72 @@ class CheckInRepository(
         val rowId = customTagDao.insertIgnore(
             CustomTagEntity(category = category.name, name = trimmed)
         )
-        if (rowId != -1L) {
-            return true
+        return rowId != -1L
+    }
+
+    suspend fun addOrGetExistingTag(category: TagCategory, name: String): String? {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return null
+        val existing = customTagDao.getAllSnapshot().firstOrNull {
+            it.category == category.name && it.name.equals(trimmed, ignoreCase = true)
         }
-        return false
+        if (existing != null) return existing.name
+        val rowId = customTagDao.insertIgnore(
+            CustomTagEntity(category = category.name, name = trimmed)
+        )
+        return if (rowId != -1L) {
+            trimmed
+        } else {
+            customTagDao.getAllSnapshot().firstOrNull {
+                it.category == category.name && it.name.equals(trimmed, ignoreCase = true)
+            }?.name ?: trimmed
+        }
     }
 
     suspend fun renameCustomTag(id: Long, newName: String): Boolean {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return false
-        return runCatching {
-            customTagDao.updateName(id, trimmed)
-        }.fold(
-            onSuccess = {
+        var checkInsModified = false
+        val succeeded = runCatching {
+            database.withTransaction {
+                val existing = customTagDao.getById(id) ?: return@withTransaction false
+                if (existing.name == trimmed) return@withTransaction true
+
+                // If UNIQUE(category, name) fails, SQLite throws and rolls back the transaction.
+                customTagDao.updateName(id, trimmed)
+
+                val category = runCatching { TagCategory.valueOf(existing.category) }.getOrNull()
+                if (category != null) {
+                    val allEntries = checkInDao.getAllSnapshot()
+                    val modified = allEntries.mapNotNull { entity ->
+                        when (category) {
+                            TagCategory.WHO -> {
+                                val (updatedList, changed) = replaceTag(entity.tagsWho, existing.name, trimmed)
+                                if (changed) entity.copy(tagsWho = updatedList) else null
+                            }
+                            TagCategory.WHERE -> {
+                                val (updatedList, changed) = replaceTag(entity.tagsWhere, existing.name, trimmed)
+                                if (changed) entity.copy(tagsWhere = updatedList) else null
+                            }
+                            TagCategory.ACTIVITY -> {
+                                val (updatedList, changed) = replaceTag(entity.tagsActivity, existing.name, trimmed)
+                                if (changed) entity.copy(tagsActivity = updatedList) else null
+                            }
+                        }
+                    }
+                    if (modified.isNotEmpty()) {
+                        checkInDao.upsertAll(modified)
+                        checkInsModified = true
+                    }
+                }
                 true
-            },
-            onFailure = { false }
-        )
+            }
+        }.getOrDefault(false)
+
+        if (succeeded && checkInsModified) {
+            onCheckInsChanged()
+        }
+        return succeeded
     }
 
     suspend fun deleteCustomTag(id: Long) {

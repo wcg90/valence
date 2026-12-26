@@ -11,7 +11,8 @@ data class Emotion(
     val name: String,
     val quadrant: Quadrant,
     val pleasantness: Int,
-    val energy: Int
+    val energy: Int,
+    val description: String = ""
 ) {
     init {
         require(pleasantness in 1..6) { "Pleasantness must be 1..6, got $pleasantness" }

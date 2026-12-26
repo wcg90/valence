@@ -72,6 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.health.connect.client.HealthConnectClient
@@ -80,6 +81,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.valence.app.BuildConfig
 import com.valence.app.data.backup.SafBackupManager
 import com.valence.app.data.health.HealthConnectAvailability
 import com.valence.app.data.health.HealthConnectManager
@@ -164,6 +166,7 @@ fun SettingsScreen(
     var selectedTagCategory by remember { mutableStateOf(TagCategory.WHO) }
     var newTagName by remember { mutableStateOf("") }
     var tagToRename by remember { mutableStateOf<CustomTag?>(null) }
+    var tagToDelete by remember { mutableStateOf<CustomTag?>(null) }
     var renameText by remember { mutableStateOf("") }
     var showGeminiDialog by remember { mutableStateOf(false) }
 
@@ -336,6 +339,22 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(if (hc.allGranted) "Review Permissions" else "Grant Permissions")
+                        }
+                    }
+
+                    if (hc.availability == HealthConnectAvailability.AVAILABLE && hc.anyGranted) {
+                        OutlinedButton(
+                            onClick = { viewModel.runManualHealthBackfill(daysBack = 30) },
+                            enabled = !state.isHealthBackfillRunning,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (state.isHealthBackfillRunning) {
+                                    "Syncing Health Data..."
+                                } else {
+                                    "Sync Missing Health Data (30d)"
+                                }
+                            )
                         }
                     }
                 }
@@ -558,7 +577,7 @@ fun SettingsScreen(
                                         )
                                     }
                                     IconButton(
-                                        onClick = { viewModel.deleteCustomTag(tag.id) },
+                                        onClick = { tagToDelete = tag },
                                         modifier = Modifier.size(28.dp)
                                     ) {
                                         Icon(
@@ -760,6 +779,18 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            item(key = "app_footer") {
+                Text(
+                    text = "Valence v${BuildConfig.VERSION_NAME} • ${state.allCheckIns.size} check-ins",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                )
+            }
         }
     }
 
@@ -862,6 +893,31 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { tagToRename = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    tagToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { tagToDelete = null },
+            title = { Text("Delete Tag?") },
+            text = {
+                Text(
+                    "Remove \"${target.name}\" from your ${target.category.label} quick tags? Existing check-ins will keep this tag in their history."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteCustomTag(target.id)
+                        tagToDelete = null
+                    }
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { tagToDelete = null }) { Text("Cancel") }
             }
         )
     }
