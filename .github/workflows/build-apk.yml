@@ -107,7 +107,7 @@ jobs:
           packageName: com.wcg90.valence
           releaseFiles: app/build/outputs/bundle/release/app-release.aab
           tracks: internal
-          status: draft
+          status: completed
 
       - name: Clean up signing files
         if: always()
