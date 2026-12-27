@@ -1,0 +1,26 @@
+name: Feature Request
+description: Suggest a new feature or improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem or workflow would this help with?
+      description: Describe the goal or friction you're running into.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Describe the feature you'd like
+      description: Share how you'd envision this working.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: App Info
+      description: Optional app version metadata.
+      render: text
+    validations:
+      required: false

@@ -844,6 +844,12 @@ fun SettingsScreen(
                 }
             }
 
+            item(key = "feedback_support") {
+                SettingsCard(title = "Feedback & Support") {
+                    FeedbackSupportContent(showHeaderTitle = false)
+                }
+            }
+
             item(key = "app_footer") {
                 Text(
                     text = "Valence v${BuildConfig.VERSION_NAME} • ${state.allCheckIns.size} check-ins",

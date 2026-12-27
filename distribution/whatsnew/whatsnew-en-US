@@ -1,3 +1,3 @@
-- Prevents alcohol double-counting when multiple Health Connect apps record drinks for the same day.
-- Adds a Settings option to refresh Health Connect context on recent check-ins without altering mood or notes.
-- Prefers a consistent primary Health Connect source for HRV, resting heart rate, and sleep metrics.
+- Adds a Feedback & Support section in Settings to report bugs or request features via GitHub Issues or email.
+- Captures sanitized local crash logs (stack traces only—never personal data or exception messages) with an optional preview before sharing.
+- Adds one-tap Copy Diagnostics and GNU GPLv3 open-source licensing.

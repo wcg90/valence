@@ -13,6 +13,7 @@ import com.valence.app.data.notifications.NudgeNotificationHelper
 import com.valence.app.data.notifications.NudgeScheduler
 import com.valence.app.data.preferences.SettingsRepository
 import com.valence.app.data.repository.CheckInRepository
+import com.valence.app.feedback.LocalCrashReporter
 import com.valence.app.ui.widget.ValenceQuickLogWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +62,7 @@ class ValenceApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        LocalCrashReporter.install(this)
         container = ValenceAppContainer(this, appScope)
         NudgeNotificationHelper.ensureChannel(this)
 

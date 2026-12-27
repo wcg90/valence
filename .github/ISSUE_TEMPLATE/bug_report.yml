@@ -1,0 +1,33 @@
+name: Bug Report
+description: Report a crash or unexpected behavior
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Briefly describe the bug or unexpected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What were you doing when this happened?
+    validations:
+      required: false
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: false
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: App & Device Diagnostics
+      description: Auto-filled when opened from Settings. Never includes personal data.
+      render: text
+    validations:
+      required: false
