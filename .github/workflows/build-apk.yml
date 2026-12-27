@@ -4,6 +4,11 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - 'README.md'
+      - 'LICENSE'
+      - 'SECURITY.md'
+      - '.github/ISSUE_TEMPLATE/**'
   workflow_dispatch:
 
 permissions:
@@ -63,7 +68,7 @@ jobs:
           } > keystore.properties
 
       - name: Run unit tests and build release APK & AAB
-        run: bash ./gradlew testDebugUnitTest assembleRelease bundleRelease
+        run: bash ./gradlew -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8" testDebugUnitTest assembleRelease bundleRelease
 
       - name: Verify release APK signature
         run: |
