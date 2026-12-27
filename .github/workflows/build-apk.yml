@@ -93,6 +93,10 @@ jobs:
           TAG="v${VERSION_NAME:-1.0.0}-run.${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
           NOTES="$(printf 'Automated release from `%s`: %s\n\n- **Version:** %s (`versionCode %s`)\n- **Assets:** `app-release.apk` and `app-release.aab` (signed with the unified release keystore for in-place updates & Google Play uploads)\n' \
             "$SHORT_SHA" "$COMMIT_MSG" "${VERSION_NAME:-1.0.0}" "${VERSION_CODE:-unknown}")"
+          if [ -f "distribution/whatsnew/whatsnew-en-US" ]; then
+            WHATS_NEW="$(cat distribution/whatsnew/whatsnew-en-US)"
+            NOTES="$(printf '## What'\''s New\n\n%s\n\n---\n\n%s\n' "$WHATS_NEW" "$NOTES")"
+          fi
 
           gh release create "$TAG" "$APK_PATH" "$AAB_PATH" \
             --repo "${{ github.repository }}" \
@@ -108,6 +112,7 @@ jobs:
           releaseFiles: app/build/outputs/bundle/release/app-release.aab
           tracks: internal
           status: completed
+          whatsNewDirectory: distribution/whatsnew
 
       - name: Clean up signing files
         if: always()

@@ -1,9 +1,17 @@
 package com.valence.app.data.health
 
+import com.valence.app.domain.model.CheckIn
 import com.valence.app.domain.model.HealthContext
+import java.time.Instant
+
+data class HealthContextUpdate(
+    val checkInId: String,
+    val updatedContext: HealthContext
+)
 
 object HealthContextBackfillPolicy {
     const val DEFAULT_BACKFILL_DAYS = 3
+    const val DEFAULT_REFRESH_DAYS = 30
     const val MIN_BACKFILL_INTERVAL_MILLIS = 60 * 60_000L
 
     fun shouldRunThrottled(
@@ -53,5 +61,43 @@ object HealthContextBackfillPolicy {
             drinksToday = mergedDrinksToday,
             drinksYesterday = mergedDrinksYesterday
         )
+    }
+
+    fun mergeForRefresh(
+        existing: HealthContext,
+        fresh: HealthContext
+    ): HealthContext {
+        return HealthContext(
+            sleepDurationMinutes = fresh.sleepDurationMinutes ?: existing.sleepDurationMinutes,
+            hrvRmssdMs = fresh.hrvRmssdMs ?: existing.hrvRmssdMs,
+            restingHrBpm = fresh.restingHrBpm ?: existing.restingHrBpm,
+            stepsToday = fresh.stepsToday ?: existing.stepsToday,
+            drinksToday = fresh.drinksToday ?: existing.drinksToday,
+            drinksYesterday = fresh.drinksYesterday ?: existing.drinksYesterday
+        )
+    }
+
+    suspend fun planRefreshUpdates(
+        checkIns: List<CheckIn>,
+        status: HealthConnectStatus,
+        fetchSnapshot: suspend (Instant) -> HealthContext?
+    ): List<HealthContextUpdate> {
+        if (status.availability != HealthConnectAvailability.AVAILABLE || !status.anyGranted) {
+            return emptyList()
+        }
+        val updates = ArrayList<HealthContextUpdate>()
+        for (checkIn in checkIns) {
+            val fresh = fetchSnapshot(Instant.ofEpochMilli(checkIn.epochMillis)) ?: continue
+            val refreshed = mergeForRefresh(checkIn.healthContext, fresh)
+            if (refreshed != checkIn.healthContext) {
+                updates.add(
+                    HealthContextUpdate(
+                        checkInId = checkIn.id,
+                        updatedContext = refreshed
+                    )
+                )
+            }
+        }
+        return updates
     }
 }

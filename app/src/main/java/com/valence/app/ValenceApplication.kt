@@ -22,7 +22,12 @@ import kotlinx.coroutines.launch
 class ValenceAppContainer(context: Context, val appScope: CoroutineScope) {
     val database: ValenceDatabase = ValenceDatabase.build(context)
     val settingsRepository: SettingsRepository = SettingsRepository(context)
-    val healthConnectManager: HealthConnectManager = HealthConnectManager(context)
+    val healthConnectManager: HealthConnectManager = HealthConnectManager(
+        context = context,
+        preferredBiometricSourceProvider = {
+            settingsRepository.getSnapshot().preferredHealthSource
+        }
+    )
     val checkInRepository: CheckInRepository = CheckInRepository(
         database = database,
         healthConnectManager = healthConnectManager,

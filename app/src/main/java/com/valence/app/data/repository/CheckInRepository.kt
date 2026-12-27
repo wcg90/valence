@@ -240,6 +240,46 @@ class CheckInRepository(
         }
     }
 
+    suspend fun refreshHealthContext(
+        daysBack: Int = HealthContextBackfillPolicy.DEFAULT_REFRESH_DAYS,
+        limit: Int = 500
+    ): Int = backfillMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val status = healthConnectManager.getStatus()
+            if (status.availability != HealthConnectAvailability.AVAILABLE || !status.anyGranted) {
+                return@withContext 0
+            }
+
+            lastBackfillEpochMillis.set(System.currentTimeMillis())
+            val sinceMillis = Instant.now().minus(daysBack.toLong(), ChronoUnit.DAYS).toEpochMilli()
+            val candidates = checkInDao.getRecentCheckIns(
+                sinceEpochMillis = sinceMillis,
+                limit = limit
+            ).map { it.toDomain() }
+
+            val updates = HealthContextBackfillPolicy.planRefreshUpdates(
+                checkIns = candidates,
+                status = status,
+                fetchSnapshot = { instant ->
+                    runCatching { healthConnectManager.captureSnapshot(instant) }.getOrNull()
+                }
+            )
+            for (update in updates) {
+                val context = update.updatedContext
+                checkInDao.updateHealthContext(
+                    id = update.checkInId,
+                    sleepMinutes = context.sleepDurationMinutes,
+                    hrvMs = context.hrvRmssdMs,
+                    restingHrBpm = context.restingHrBpm,
+                    stepsToday = context.stepsToday,
+                    drinksToday = context.drinksToday,
+                    drinksYesterday = context.drinksYesterday
+                )
+            }
+            updates.size
+        }
+    }
+
     suspend fun getAllSnapshot(): List<CheckIn> = checkInDao.getAllSnapshot().map { it.toDomain() }
 
     suspend fun getTagsSnapshot(): List<CustomTag> = customTagDao.getAllSnapshot().map { it.toDomain() }

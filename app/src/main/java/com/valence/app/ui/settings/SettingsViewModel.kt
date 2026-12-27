@@ -10,6 +10,7 @@ import com.valence.app.data.backup.SafBackupManager
 import com.valence.app.data.health.HealthConnectAvailability
 import com.valence.app.data.health.HealthConnectManager
 import com.valence.app.data.health.HealthConnectStatus
+import com.valence.app.data.health.HealthContextBackfillPolicy
 import com.valence.app.data.notifications.NudgeScheduler
 import com.valence.app.data.preferences.PickerMode
 import com.valence.app.data.preferences.SettingsRepository
@@ -105,26 +106,31 @@ class SettingsViewModel(
         transientMessage.value = null
     }
 
-    fun runManualHealthBackfill(daysBack: Int = 30) {
+    fun runManualHealthRefresh(daysBack: Int = HealthContextBackfillPolicy.DEFAULT_REFRESH_DAYS) {
         if (isHealthBackfillRunning.value) return
         viewModelScope.launch {
             isHealthBackfillRunning.value = true
             try {
-                val updated = checkInRepository.backfillMissingHealthContext(
+                val updated = checkInRepository.refreshHealthContext(
                     daysBack = daysBack,
-                    force = true,
                     limit = 500
                 )
                 transientMessage.value = if (updated > 0) {
-                    "Updated health data on $updated check-in(s)"
+                    "Refreshed health context on $updated check-in(s)"
                 } else {
-                    "All check-ins from the last ${daysBack}d are already up to date"
+                    "Health context from the last ${daysBack}d is already up to date"
                 }
             } catch (err: Exception) {
                 transientMessage.value = "Health sync failed: ${err.message ?: "Unknown error"}"
             } finally {
                 isHealthBackfillRunning.value = false
             }
+        }
+    }
+
+    fun setPreferredHealthSource(packageName: String?) {
+        viewModelScope.launch {
+            settingsRepository.setPreferredHealthSource(packageName)
         }
     }
 

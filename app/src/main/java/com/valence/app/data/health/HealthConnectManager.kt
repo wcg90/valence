@@ -13,9 +13,11 @@ import androidx.core.content.ContextCompat
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
+import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -23,13 +25,13 @@ import com.valence.app.domain.model.HealthContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.suspendCancellableCoroutine
-import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.reflect.KClass
 
 enum class HealthConnectAvailability {
     AVAILABLE,
@@ -62,7 +64,10 @@ data class HealthConnectStatus(
             (alcoholSupported && alcoholGranted)
 }
 
-class HealthConnectManager(private val context: Context) {
+class HealthConnectManager(
+    private val context: Context,
+    private val preferredBiometricSourceProvider: suspend () -> String? = { null }
+) {
 
     companion object {
         const val MIN_ALCOHOL_API = 37
@@ -153,16 +158,20 @@ class HealthConnectManager(private val context: Context) {
         val alcoholGranted = isAlcoholPermissionGranted(granted)
         if (granted.isEmpty() && !alcoholGranted) return HealthContext()
 
+        val biometricSourcePriority = HealthConnectSourcePolicy.buildBiometricSourcePriority(
+            runCatching { preferredBiometricSourceProvider() }.getOrNull()
+        )
+
         val sleepMinutes = if (SLEEP_PERMISSION in granted) {
-            readLatestSleepMinutes(client, checkInInstant)
+            readLatestSleepMinutes(client, checkInInstant, biometricSourcePriority)
         } else null
 
         val hrvMs = if (HRV_PERMISSION in granted) {
-            readLatestHrvMs(client, checkInInstant)
+            readLatestHrvMs(client, checkInInstant, biometricSourcePriority)
         } else null
 
         val restingHr = if (RESTING_HR_PERMISSION in granted) {
-            readLatestRestingHrBpm(client, checkInInstant)
+            readLatestRestingHrBpm(client, checkInInstant, biometricSourcePriority)
         } else null
 
         val stepsToday = if (STEPS_PERMISSION in granted) {
@@ -187,69 +196,131 @@ class HealthConnectManager(private val context: Context) {
         )
     }
 
-    private suspend fun readLatestSleepMinutes(
+    private suspend fun <T : Record> readRecordsPaginated(
         client: HealthConnectClient,
-        checkInInstant: Instant
-    ): Int? = runCatching {
-        val start = checkInInstant.minus(24, ChronoUnit.HOURS)
-        val aggregatedMinutes = runCatching {
-            val aggregate = client.aggregate(
-                AggregateRequest(
-                    metrics = setOf(SleepSessionRecord.SLEEP_DURATION_TOTAL),
-                    timeRangeFilter = TimeRangeFilter.between(start, checkInInstant)
+        recordType: KClass<T>,
+        timeRangeFilter: TimeRangeFilter,
+        maxPages: Int = 10
+    ): List<T> {
+        val allRecords = ArrayList<T>()
+        var pageToken: String? = null
+        var pages = 0
+        while (pages < maxPages) {
+            val response = client.readRecords(
+                ReadRecordsRequest(
+                    recordType = recordType,
+                    timeRangeFilter = timeRangeFilter,
+                    pageSize = 500,
+                    pageToken = pageToken
                 )
             )
-            aggregate[SleepSessionRecord.SLEEP_DURATION_TOTAL]
-                ?.toMinutes()
-                ?.toInt()
-                ?.takeIf { it > 0 }
-        }.getOrNull()
+            allRecords.addAll(response.records)
+            pages += 1
+            val next = response.pageToken
+            if (next.isNullOrEmpty() || next == pageToken) break
+            pageToken = next
+        }
+        return allRecords
+    }
 
-        if (aggregatedMinutes != null) {
-            return@runCatching aggregatedMinutes
+    private suspend fun readLatestSleepMinutes(
+        client: HealthConnectClient,
+        checkInInstant: Instant,
+        biometricSourcePriority: List<String>
+    ): Int? = runCatching {
+        val start = checkInInstant.minus(24, ChronoUnit.HOURS)
+        val filter = TimeRangeFilter.between(start, checkInInstant)
+        val records = readRecordsPaginated(
+            client = client,
+            recordType = SleepSessionRecord::class,
+            timeRangeFilter = filter
+        )
+        val samples = records.map { record ->
+            SleepSessionSample(
+                startTime = record.startTime,
+                endTime = record.endTime,
+                sourcePackage = record.metadata.dataOrigin.packageName
+            )
+        }
+        val winningPackage = HealthConnectSourcePolicy.selectSleepSourcePackage(
+            sessions = samples,
+            windowStart = start,
+            windowEnd = checkInInstant,
+            preferredPackages = biometricSourcePriority
+        ) ?: return@runCatching null
+
+        val aggregatedMinutes = if (winningPackage.isNotBlank()) {
+            runCatching {
+                val aggregate = client.aggregate(
+                    AggregateRequest(
+                        metrics = setOf(SleepSessionRecord.SLEEP_DURATION_TOTAL),
+                        timeRangeFilter = filter,
+                        dataOriginFilter = setOf(DataOrigin(winningPackage))
+                    )
+                )
+                aggregate[SleepSessionRecord.SLEEP_DURATION_TOTAL]
+                    ?.toMinutes()
+                    ?.toInt()
+                    ?.takeIf { it > 0 }
+            }.getOrNull()
+        } else {
+            null
         }
 
-        val response = client.readRecords(
-            ReadRecordsRequest(
-                recordType = SleepSessionRecord::class,
-                timeRangeFilter = TimeRangeFilter.between(start, checkInInstant)
-            )
+        aggregatedMinutes ?: HealthConnectSourcePolicy.calculateSleepMinutesFromPreferredSource(
+            sessions = samples,
+            windowStart = start,
+            windowEnd = checkInInstant,
+            preferredPackages = biometricSourcePriority
         )
-        val latest = response.records
-            .filter { !it.endTime.isAfter(checkInInstant) }
-            .maxByOrNull { it.endTime }
-            ?: return@runCatching null
-        Duration.between(latest.startTime, latest.endTime).toMinutes().toInt().takeIf { it > 0 }
     }.getOrNull()
 
     private suspend fun readLatestHrvMs(
         client: HealthConnectClient,
-        checkInInstant: Instant
+        checkInInstant: Instant,
+        biometricSourcePriority: List<String>
     ): Double? = runCatching {
         val start = checkInInstant.minus(24, ChronoUnit.HOURS)
-        val response = client.readRecords(
-            ReadRecordsRequest(
-                recordType = HeartRateVariabilityRmssdRecord::class,
-                timeRangeFilter = TimeRangeFilter.between(start, checkInInstant)
-            )
+        val records = readRecordsPaginated(
+            client = client,
+            recordType = HeartRateVariabilityRmssdRecord::class,
+            timeRangeFilter = TimeRangeFilter.between(start, checkInInstant)
         )
-        val latest = response.records.maxByOrNull { it.time } ?: return@runCatching null
-        latest.heartRateVariabilityMillis
+        val samples = records.map { record ->
+            TimestampedMetricSample(
+                value = record.heartRateVariabilityMillis,
+                time = record.time,
+                sourcePackage = record.metadata.dataOrigin.packageName
+            )
+        }
+        HealthConnectSourcePolicy.selectLatestFromPreferredSource(
+            samples = samples,
+            preferredPackages = biometricSourcePriority
+        )
     }.getOrNull()
 
     private suspend fun readLatestRestingHrBpm(
         client: HealthConnectClient,
-        checkInInstant: Instant
+        checkInInstant: Instant,
+        biometricSourcePriority: List<String>
     ): Int? = runCatching {
         val start = checkInInstant.minus(24, ChronoUnit.HOURS)
-        val response = client.readRecords(
-            ReadRecordsRequest(
-                recordType = RestingHeartRateRecord::class,
-                timeRangeFilter = TimeRangeFilter.between(start, checkInInstant)
-            )
+        val records = readRecordsPaginated(
+            client = client,
+            recordType = RestingHeartRateRecord::class,
+            timeRangeFilter = TimeRangeFilter.between(start, checkInInstant)
         )
-        val latest = response.records.maxByOrNull { it.time } ?: return@runCatching null
-        latest.beatsPerMinute.toInt()
+        val samples = records.map { record ->
+            TimestampedMetricSample(
+                value = record.beatsPerMinute.toInt(),
+                time = record.time,
+                sourcePackage = record.metadata.dataOrigin.packageName
+            )
+        }
+        HealthConnectSourcePolicy.selectLatestFromPreferredSource(
+            samples = samples,
+            preferredPackages = biometricSourcePriority
+        )
     }.getOrNull()
 
     private suspend fun readStepsToday(
@@ -306,16 +377,19 @@ class HealthConnectManager(private val context: Context) {
             pageToken = next
         }
 
-        var todayCount = 0
-        var yesterdayCount = 0
-        for (record in records) {
-            val recordDate: LocalDate? = resolveAlcoholRecordDate(record, zone)
-            when (recordDate) {
-                today -> todayCount += 1
-                yesterday -> yesterdayCount += 1
-            }
+        val entries = records.mapNotNull { record ->
+            val recordDate = resolveAlcoholRecordDate(record, zone) ?: return@mapNotNull null
+            AlcoholEntry(
+                date = recordDate,
+                sourcePackage = runCatching { record.metadata.dataOrigin.packageName }.getOrDefault(""),
+                lastModifiedTime = runCatching { record.metadata.lastModifiedTime }.getOrNull()
+            )
         }
-        todayCount to yesterdayCount
+        HealthConnectSourcePolicy.countDrinksTodayAndYesterday(
+            entries = entries,
+            today = today,
+            preferredPackages = HealthConnectSourcePolicy.DEFAULT_ALCOHOL_SOURCE_PRIORITY
+        )
     }.getOrDefault(null to null)
 
     @RequiresApi(MIN_ALCOHOL_API)

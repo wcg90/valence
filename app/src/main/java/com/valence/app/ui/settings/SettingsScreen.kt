@@ -85,6 +85,7 @@ import com.valence.app.BuildConfig
 import com.valence.app.data.backup.SafBackupManager
 import com.valence.app.data.health.HealthConnectAvailability
 import com.valence.app.data.health.HealthConnectManager
+import com.valence.app.data.health.HealthConnectSourcePolicy
 import com.valence.app.data.preferences.PickerMode
 import com.valence.app.domain.model.CustomTag
 import com.valence.app.domain.model.TagCategory
@@ -169,6 +170,8 @@ fun SettingsScreen(
     var tagToDelete by remember { mutableStateOf<CustomTag?>(null) }
     var renameText by remember { mutableStateOf("") }
     var showGeminiDialog by remember { mutableStateOf(false) }
+    var showPreferredSourceDialog by remember { mutableStateOf(false) }
+    var customSourceText by remember { mutableStateOf("") }
 
     LaunchedEffect(state.transientMessage) {
         state.transientMessage?.let { msg ->
@@ -343,17 +346,78 @@ fun SettingsScreen(
                     }
 
                     if (hc.availability == HealthConnectAvailability.AVAILABLE && hc.anyGranted) {
-                        OutlinedButton(
-                            onClick = { viewModel.runManualHealthBackfill(daysBack = 30) },
-                            enabled = !state.isHealthBackfillRunning,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        val currentSource = state.settings.preferredHealthSource?.trim()
+                        val isFitbitDefault = currentSource.isNullOrEmpty() ||
+                            currentSource == HealthConnectSourcePolicy.FITBIT_PACKAGE
+                        val isAutoSource = currentSource.equals(
+                            HealthConnectSourcePolicy.AUTO_SOURCE_PREFERENCE,
+                            ignoreCase = true
+                        )
+                        val isCustomSource = !isFitbitDefault && !isAutoSource
+
+                        HorizontalDivider(color = AmoledBorder)
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                if (state.isHealthBackfillRunning) {
-                                    "Syncing Health Data..."
-                                } else {
-                                    "Sync Missing Health Data (30d)"
-                                }
+                                text = "Preferred Biometrics Source",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    selected = isFitbitDefault,
+                                    onClick = { viewModel.setPreferredHealthSource(null) },
+                                    label = { Text("Fitbit (Default)") }
+                                )
+                                FilterChip(
+                                    selected = isAutoSource,
+                                    onClick = {
+                                        viewModel.setPreferredHealthSource(
+                                            HealthConnectSourcePolicy.AUTO_SOURCE_PREFERENCE
+                                        )
+                                    },
+                                    label = { Text("Auto (Latest)") }
+                                )
+                                FilterChip(
+                                    selected = isCustomSource,
+                                    onClick = {
+                                        customSourceText = if (isCustomSource) currentSource.orEmpty() else ""
+                                        showPreferredSourceDialog = true
+                                    },
+                                    label = {
+                                        Text(
+                                            if (isCustomSource) {
+                                                currentSource.orEmpty()
+                                            } else {
+                                                "Custom"
+                                            }
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedButton(
+                                onClick = { viewModel.runManualHealthRefresh(daysBack = 30) },
+                                enabled = !state.isHealthBackfillRunning,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    if (state.isHealthBackfillRunning) {
+                                        "Refreshing Health Context..."
+                                    } else {
+                                        "Refresh Health Context (30d)"
+                                    }
+                                )
+                            }
+                            Text(
+                                text = "Re-reads Health Connect metrics for check-ins from the last 30 days without changing your mood, tags, or notes.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -918,6 +982,41 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { tagToDelete = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showPreferredSourceDialog) {
+        AlertDialog(
+            onDismissRequest = { showPreferredSourceDialog = false },
+            title = { Text("Preferred Biometrics Source") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Enter the Health Connect package name to prefer for Sleep, HRV, and Resting HR (e.g., com.ouraring.oura or com.sec.android.app.shealth).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = customSourceText,
+                        onValueChange = { customSourceText = it },
+                        placeholder = { Text("com.example.healthapp") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.setPreferredHealthSource(customSourceText.trim())
+                        showPreferredSourceDialog = false
+                    },
+                    enabled = customSourceText.isNotBlank()
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPreferredSourceDialog = false }) { Text("Cancel") }
             }
         )
     }

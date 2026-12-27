@@ -54,6 +54,19 @@ interface CheckInDao {
         limit: Int = 500
     ): List<CheckInEntity>
 
+    @Query(
+        """
+        SELECT * FROM check_ins
+        WHERE epoch_millis >= :sinceEpochMillis
+        ORDER BY epoch_millis DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun getRecentCheckIns(
+        sinceEpochMillis: Long,
+        limit: Int = 500
+    ): List<CheckInEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: CheckInEntity)
 

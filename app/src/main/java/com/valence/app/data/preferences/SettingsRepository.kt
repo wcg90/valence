@@ -39,7 +39,8 @@ data class UserSettings(
     val autoBackupHour: Int = 10,
     val autoBackupMinute: Int = 0,
     val lastAutoBackupAt: Long? = null,
-    val lastAutoBackupError: String? = null
+    val lastAutoBackupError: String? = null,
+    val preferredHealthSource: String? = null
 ) {
     val hasAutoBackupTarget: Boolean
         get() = !autoBackupUri.isNullOrBlank()
@@ -76,6 +77,7 @@ class SettingsRepository(private val context: Context) {
         val AUTO_BACKUP_MINUTE = intPreferencesKey("auto_backup_minute")
         val LAST_AUTO_BACKUP_AT = longPreferencesKey("last_auto_backup_at")
         val LAST_AUTO_BACKUP_ERROR = stringPreferencesKey("last_auto_backup_error")
+        val PREFERRED_HEALTH_SOURCE = stringPreferencesKey("preferred_health_source")
     }
 
     val settingsFlow: Flow<UserSettings> = context.valenceDataStore.data.map { prefs ->
@@ -99,7 +101,8 @@ class SettingsRepository(private val context: Context) {
             autoBackupHour = (prefs[Keys.AUTO_BACKUP_HOUR] ?: 10).coerceIn(0, 23),
             autoBackupMinute = (prefs[Keys.AUTO_BACKUP_MINUTE] ?: 0).coerceIn(0, 59),
             lastAutoBackupAt = prefs[Keys.LAST_AUTO_BACKUP_AT],
-            lastAutoBackupError = prefs[Keys.LAST_AUTO_BACKUP_ERROR]
+            lastAutoBackupError = prefs[Keys.LAST_AUTO_BACKUP_ERROR],
+            preferredHealthSource = prefs[Keys.PREFERRED_HEALTH_SOURCE]
         )
     }
 
@@ -184,6 +187,17 @@ class SettingsRepository(private val context: Context) {
     suspend fun recordAutoBackupError(message: String) {
         context.valenceDataStore.edit { prefs ->
             prefs[Keys.LAST_AUTO_BACKUP_ERROR] = message
+        }
+    }
+
+    suspend fun setPreferredHealthSource(packageName: String?) {
+        val trimmed = packageName?.trim().orEmpty()
+        context.valenceDataStore.edit { prefs ->
+            if (trimmed.isEmpty()) {
+                prefs.remove(Keys.PREFERRED_HEALTH_SOURCE)
+            } else {
+                prefs[Keys.PREFERRED_HEALTH_SOURCE] = trimmed
+            }
         }
     }
 }
