@@ -1,5 +1,9 @@
 # Valence
 
+[![Build & Release](https://github.com/wcg90/valence/actions/workflows/build-apk.yml/badge.svg)](https://github.com/wcg90/valence/actions/workflows/build-apk.yml)
+[![Latest Release](https://img.shields.io/github/v/release/wcg90/valence?label=release)](https://github.com/wcg90/valence/releases/latest)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
 Offline-first Android mood and energy check-in tracker with optional Health Connect context, built with Kotlin, Jetpack Compose, and Material 3.
 
 ## Features
