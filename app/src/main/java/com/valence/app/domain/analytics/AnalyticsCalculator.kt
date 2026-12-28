@@ -107,8 +107,26 @@ data class HealthMoodComparison(
     val metricTitle: String,
     val lowBucket: HealthBucketStats,
     val highBucket: HealthBucketStats,
-    val totalSamples: Int
-)
+    val totalSamples: Int,
+    val minBucketSamples: Int = 2
+) {
+    val hasReliableDelta: Boolean
+        get() = lowBucket.count >= minBucketSamples && highBucket.count >= minBucketSamples
+
+    val pleasantnessDelta: Float?
+        get() = if (hasReliableDelta) {
+            highBucket.avgPleasantness - lowBucket.avgPleasantness
+        } else {
+            null
+        }
+
+    val energyDelta: Float?
+        get() = if (hasReliableDelta) {
+            highBucket.avgEnergy - lowBucket.avgEnergy
+        } else {
+            null
+        }
+}
 
 object AnalyticsCalculator {
 
@@ -353,19 +371,67 @@ object AnalyticsCalculator {
         )
     }
 
+    private data class DailyHealthMoodSample(
+        val date: LocalDate,
+        val avgPleasantness: Double,
+        val avgEnergy: Double,
+        val sleepDurationMinutes: Int?,
+        val hrvRmssdMs: Double?,
+        val restingHrBpm: Int?,
+        val stepsToday: Int?,
+        val drinksToday: Int?,
+        val drinksYesterday: Int?
+    )
+
+    private fun buildDailyHealthMoodSamples(checkIns: List<CheckIn>): List<DailyHealthMoodSample> {
+        return checkIns
+            .mapNotNull { checkIn ->
+                val date = runCatching { LocalDate.parse(checkIn.logicalDate) }.getOrNull()
+                if (date != null) date to checkIn else null
+            }
+            .groupBy({ it.first }, { it.second })
+            .entries
+            .sortedBy { it.key }
+            .map { (date, dayCheckIns) ->
+                val sorted = dayCheckIns.sortedBy { it.epochMillis }
+                DailyHealthMoodSample(
+                    date = date,
+                    avgPleasantness = sorted.map { it.pleasantnessScore }.average(),
+                    avgEnergy = sorted.map { it.energyScore }.average(),
+                    sleepDurationMinutes = sorted.lastOrNull { it.healthContext.sleepDurationMinutes != null }
+                        ?.healthContext?.sleepDurationMinutes,
+                    hrvRmssdMs = sorted.lastOrNull { it.healthContext.hrvRmssdMs != null }
+                        ?.healthContext?.hrvRmssdMs,
+                    restingHrBpm = sorted.lastOrNull { it.healthContext.restingHrBpm != null }
+                        ?.healthContext?.restingHrBpm,
+                    stepsToday = sorted.lastOrNull { it.healthContext.stepsToday != null }
+                        ?.healthContext?.stepsToday,
+                    drinksToday = sorted.lastOrNull { it.healthContext.drinksToday != null }
+                        ?.healthContext?.drinksToday,
+                    drinksYesterday = sorted.lastOrNull { it.healthContext.drinksYesterday != null }
+                        ?.healthContext?.drinksYesterday
+                )
+            }
+    }
+
     fun computeHealthMoodCorrelations(
         checkIns: List<CheckIn>,
-        minSamples: Int = 3
+        minSamples: Int = 3,
+        minBucketSamples: Int = 2
     ): List<HealthMoodComparison> {
+        val safeMinSamples = minSamples.coerceAtLeast(1)
+        val safeMinBucketSamples = minBucketSamples.coerceAtLeast(1)
+        val dailySamples = buildDailyHealthMoodSamples(checkIns)
         val results = mutableListOf<HealthMoodComparison>()
 
-        // Sleep: fixed < 7h vs 7h+
+        // Sleep (Last Night): fixed < 7h vs 7h+
         buildFixedSplitComparison(
-            metricTitle = "Sleep",
-            samples = checkIns.mapNotNull { c ->
-                c.healthContext.sleepDurationMinutes?.let { it to c }
+            metricTitle = "Sleep (Last Night)",
+            samples = dailySamples.mapNotNull { day ->
+                day.sleepDurationMinutes?.let { it to day }
             },
-            minSamples = minSamples,
+            minSamples = safeMinSamples,
+            minBucketSamples = safeMinBucketSamples,
             lowLabel = "< 7h",
             highLabel = "7h+",
             isHigh = { it >= 420 }
@@ -374,44 +440,47 @@ object AnalyticsCalculator {
         // Alcohol (Today): 0 vs 1+
         buildFixedSplitComparison(
             metricTitle = "Alcohol (Today)",
-            samples = checkIns.mapNotNull { c ->
-                c.healthContext.drinksToday?.let { it to c }
+            samples = dailySamples.mapNotNull { day ->
+                day.drinksToday?.let { it to day }
             },
-            minSamples = minSamples,
+            minSamples = safeMinSamples,
+            minBucketSamples = safeMinBucketSamples,
             lowLabel = "0 drinks",
             highLabel = "1+ drinks",
             isHigh = { it >= 1 }
         )?.let(results::add)
 
-        // Alcohol (Prev Day): 0 vs 1+
+        // Alcohol (Prev Day): 0 vs 2+ (exclude 1-drink nights for a cleaner overnight recovery contrast)
         buildFixedSplitComparison(
             metricTitle = "Alcohol (Prev Day)",
-            samples = checkIns.mapNotNull { c ->
-                c.healthContext.drinksYesterday?.let { it to c }
+            samples = dailySamples.mapNotNull { day ->
+                day.drinksYesterday?.takeIf { it == 0 || it >= 2 }?.let { it to day }
             },
-            minSamples = minSamples,
+            minSamples = safeMinSamples,
+            minBucketSamples = safeMinBucketSamples,
             lowLabel = "0 drinks",
-            highLabel = "1+ drinks",
-            isHigh = { it >= 1 }
+            highLabel = "2+ drinks",
+            isHigh = { it >= 2 }
         )?.let(results::add)
 
         // Steps: fixed < 6k vs 6k+
         buildFixedSplitComparison(
             metricTitle = "Steps",
-            samples = checkIns.mapNotNull { c ->
-                c.healthContext.stepsToday?.let { it to c }
+            samples = dailySamples.mapNotNull { day ->
+                day.stepsToday?.let { it to day }
             },
-            minSamples = minSamples,
+            minSamples = safeMinSamples,
+            minBucketSamples = safeMinBucketSamples,
             lowLabel = "< 6k",
             highLabel = "6k+",
             isHigh = { it >= 6000 }
         )?.let(results::add)
 
         // HRV (RMSSD): personal median split
-        val hrvSamples = checkIns.mapNotNull { c ->
-            c.healthContext.hrvRmssdMs?.let { it to c }
+        val hrvSamples = dailySamples.mapNotNull { day ->
+            day.hrvRmssdMs?.let { it to day }
         }
-        if (hrvSamples.size >= minSamples) {
+        if (hrvSamples.size >= safeMinSamples) {
             val median = computeMedian(hrvSamples.map { it.first })
             val rounded = median.roundToInt()
             val (high, low) = hrvSamples.partition { it.first >= median }
@@ -420,16 +489,17 @@ object AnalyticsCalculator {
                     metricTitle = "HRV (RMSSD)",
                     lowBucket = buildHealthBucket("< $rounded ms", low.map { it.second }),
                     highBucket = buildHealthBucket("≥ $rounded ms", high.map { it.second }),
-                    totalSamples = hrvSamples.size
+                    totalSamples = hrvSamples.size,
+                    minBucketSamples = safeMinBucketSamples
                 )
             )
         }
 
         // Resting HR: personal median split
-        val rhrSamples = checkIns.mapNotNull { c ->
-            c.healthContext.restingHrBpm?.let { it.toDouble() to c }
+        val rhrSamples = dailySamples.mapNotNull { day ->
+            day.restingHrBpm?.let { it.toDouble() to day }
         }
-        if (rhrSamples.size >= minSamples) {
+        if (rhrSamples.size >= safeMinSamples) {
             val median = computeMedian(rhrSamples.map { it.first })
             val rounded = median.roundToInt()
             val (high, low) = rhrSamples.partition { it.first >= median }
@@ -438,7 +508,8 @@ object AnalyticsCalculator {
                     metricTitle = "Resting HR",
                     lowBucket = buildHealthBucket("< $rounded bpm", low.map { it.second }),
                     highBucket = buildHealthBucket("≥ $rounded bpm", high.map { it.second }),
-                    totalSamples = rhrSamples.size
+                    totalSamples = rhrSamples.size,
+                    minBucketSamples = safeMinBucketSamples
                 )
             )
         }
@@ -448,8 +519,9 @@ object AnalyticsCalculator {
 
     private fun buildFixedSplitComparison(
         metricTitle: String,
-        samples: List<Pair<Int, CheckIn>>,
+        samples: List<Pair<Int, DailyHealthMoodSample>>,
         minSamples: Int,
+        minBucketSamples: Int,
         lowLabel: String,
         highLabel: String,
         isHigh: (Int) -> Boolean
@@ -460,11 +532,12 @@ object AnalyticsCalculator {
             metricTitle = metricTitle,
             lowBucket = buildHealthBucket(lowLabel, low.map { it.second }),
             highBucket = buildHealthBucket(highLabel, high.map { it.second }),
-            totalSamples = samples.size
+            totalSamples = samples.size,
+            minBucketSamples = minBucketSamples
         )
     }
 
-    private fun buildHealthBucket(label: String, items: List<CheckIn>): HealthBucketStats {
+    private fun buildHealthBucket(label: String, items: List<DailyHealthMoodSample>): HealthBucketStats {
         if (items.isEmpty()) {
             return HealthBucketStats(
                 label = label,
@@ -476,8 +549,8 @@ object AnalyticsCalculator {
         return HealthBucketStats(
             label = label,
             count = items.size,
-            avgPleasantness = items.map { it.pleasantnessScore }.average().toFloat(),
-            avgEnergy = items.map { it.energyScore }.average().toFloat()
+            avgPleasantness = items.map { it.avgPleasantness }.average().toFloat(),
+            avgEnergy = items.map { it.avgEnergy }.average().toFloat()
         )
     }
 

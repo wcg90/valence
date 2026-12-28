@@ -892,21 +892,18 @@ private fun HealthMoodCorrelationsCard(
 ) {
     TrendsSectionCard(
         title = "Health & Mood",
-        subtitle = "Avg Pleasantness & Energy by biometric split ($rangeLabel)"
+        subtitle = "Day-averaged Pleasantness & Energy by biometric split ($rangeLabel)"
     ) {
         if (comparisons.isEmpty()) {
             EmptyAnalyticsMessage(
-                "Connect Health Connect in Settings and log at least 3 check-ins with biometric data to see sleep, alcohol, steps, HRV, and RHR comparisons."
+                "Connect Health Connect in Settings and log on at least 3 days with biometric data to see sleep, alcohol, steps, HRV, and RHR comparisons."
             )
             return@TrendsSectionCard
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             comparisons.forEach { comparison ->
-                val hasBoth = comparison.lowBucket.count > 0 && comparison.highBucket.count > 0
-                val deltaP = if (hasBoth) {
-                    comparison.highBucket.avgPleasantness - comparison.lowBucket.avgPleasantness
-                } else null
+                val deltaP = comparison.pleasantnessDelta
 
                 Column(
                     modifier = Modifier
@@ -928,7 +925,7 @@ private fun HealthMoodCorrelationsCard(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "${comparison.totalSamples} check-ins",
+                                text = "${comparison.totalSamples} days",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -951,6 +948,19 @@ private fun HealthMoodCorrelationsCard(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = badgeText,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = AmoledSurface,
+                                modifier = Modifier.border(1.dp, AmoledBorder, RoundedCornerShape(8.dp))
+                            ) {
+                                Text(
+                                    text = "Need ${comparison.minBucketSamples}d+ each",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
@@ -1001,7 +1011,7 @@ private fun HealthBucketTile(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "${bucket.count}x",
+                text = "${bucket.count}d",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
