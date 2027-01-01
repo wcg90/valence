@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.valence.app.data.ai.ValenceAiRepository
 import com.valence.app.domain.analytics.CalendarDaySummary
 import com.valence.app.domain.analytics.DailyAveragePoint
 import com.valence.app.domain.analytics.DateRangeOption
@@ -75,6 +76,8 @@ import com.valence.app.domain.analytics.TimeOfDayStats
 import com.valence.app.domain.analytics.WeekdayWeekendSummary
 import com.valence.app.domain.model.CheckIn
 import com.valence.app.domain.model.Quadrant
+import com.valence.app.ui.ai.NoteThemesCard
+import com.valence.app.ui.ai.WeeklyWeatherRecapCard
 import com.valence.app.ui.history.CheckInHistoryCard
 import com.valence.app.ui.theme.AmoledBlack
 import com.valence.app.ui.theme.AmoledBorder
@@ -102,6 +105,8 @@ fun TrendsScreen(
         tag: String?,
         range: DateRangeOption
     ) -> Unit = { _, _, _, _ -> },
+    aiRepository: ValenceAiRepository? = null,
+    hasGeminiKey: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -165,6 +170,25 @@ fun TrendsScreen(
                     onNextMonth = { viewModel.nextMonth() },
                     onDayTap = { date -> viewModel.selectCalendarDay(date) }
                 )
+            }
+
+            if (hasGeminiKey && aiRepository != null) {
+                item(key = "ai_weekly_weather") {
+                    WeeklyWeatherRecapCard(
+                        allCheckIns = state.allCheckIns,
+                        today = state.today,
+                        aiRepository = aiRepository
+                    )
+                }
+
+                item(key = "ai_note_themes") {
+                    NoteThemesCard(
+                        allCheckIns = state.allCheckIns,
+                        selectedRange = state.selectedRange,
+                        today = state.today,
+                        aiRepository = aiRepository
+                    )
+                }
             }
 
             item(key = "quadrant_breakdown") {

@@ -5,6 +5,8 @@ import android.content.Context
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.valence.app.data.ai.GeminiApiKeyStore
+import com.valence.app.data.ai.ValenceAiRepository
 import com.valence.app.data.backup.DailyAutoBackupScheduler
 import com.valence.app.data.backup.SafBackupManager
 import com.valence.app.data.health.HealthConnectManager
@@ -51,6 +53,14 @@ class ValenceAppContainer(context: Context, val appScope: CoroutineScope) {
     val nudgeScheduler: NudgeScheduler = NudgeScheduler(
         context = context,
         settingsRepository = settingsRepository
+    )
+    val geminiApiKeyStore: GeminiApiKeyStore = GeminiApiKeyStore(context)
+    val aiRepository: ValenceAiRepository = ValenceAiRepository(
+        context = context,
+        aiCacheDao = database.aiCacheDao(),
+        apiKeyStore = geminiApiKeyStore,
+        settingsRepository = settingsRepository,
+        checkInRepository = checkInRepository
     )
 }
 

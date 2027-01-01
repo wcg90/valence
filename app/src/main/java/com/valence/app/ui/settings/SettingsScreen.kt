@@ -37,10 +37,17 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import com.valence.app.data.ai.GeminiModelOption
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -657,6 +664,20 @@ fun SettingsScreen(
                 }
             }
 
+            // Optional Gemini AI (BYOK)
+            item(key = "gemini_ai") {
+                GeminiAiSettingsCard(
+                    hasKey = state.hasGeminiApiKey,
+                    selectedModel = state.settings.geminiModel,
+                    message = state.geminiKeyMessage,
+                    error = state.geminiKeyError,
+                    onSave = viewModel::saveGeminiApiKey,
+                    onClear = viewModel::clearGeminiApiKey,
+                    onSelectModel = viewModel::setGeminiModel,
+                    onClearCache = viewModel::clearAiCache
+                )
+            }
+
             // 5. Backups & Portability (Single-File Google Drive SAF + Manual Export/Import)
             item(key = "backups_export") {
                 val s = state.settings
@@ -1095,6 +1116,173 @@ private fun HealthPermissionBadge(label: String, granted: Boolean) {
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
+    }
+}
+
+@Composable
+private fun GeminiAiSettingsCard(
+    hasKey: Boolean,
+    selectedModel: GeminiModelOption,
+    message: String?,
+    error: String?,
+    onSave: (String) -> Unit,
+    onClear: () -> Unit,
+    onSelectModel: (GeminiModelOption) -> Unit,
+    onClearCache: () -> Unit
+) {
+    var keyDraft by remember { mutableStateOf("") }
+    var showKey by remember { mutableStateOf(false) }
+    var showModelDialog by remember { mutableStateOf(false) }
+
+    SettingsCard(title = "Gemini AI (Optional)") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Powers optional Quick Vent check-ins, 1-question Unpack prompts, and in-app Trends reflections (store=false, on-demand only). Your key is encrypted with Android Keystore on this device and excluded from backups.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            if (hasKey) {
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Outlined.CheckCircle,
+                    contentDescription = "Gemini API key configured",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = keyDraft,
+            onValueChange = { keyDraft = it },
+            label = { Text("Gemini API Key") },
+            placeholder = { Text(if (hasKey) "Enter new key to replace" else "AIza…") },
+            singleLine = true,
+            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { showKey = !showKey }) {
+                    Icon(
+                        imageVector = if (showKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        contentDescription = if (showKey) "Hide API key" else "Show API key"
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = {
+                    val value = keyDraft
+                    onSave(value)
+                    if (value.isNotBlank()) keyDraft = ""
+                },
+                enabled = keyDraft.isNotBlank()
+            ) {
+                Text(if (hasKey) "Replace Key" else "Save Key")
+            }
+            if (hasKey) {
+                OutlinedButton(onClick = onClear) {
+                    Text("Clear")
+                }
+            }
+        }
+
+        message?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+        error?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { showModelDialog = true }
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Gemini Model",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "${selectedModel.label} · ${selectedModel.subtitle}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                imageVector = Icons.Outlined.ChevronRight,
+                contentDescription = "Choose Gemini model",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            TextButton(onClick = onClearCache) {
+                Text("Clear AI cache")
+            }
+        }
+    }
+
+    if (showModelDialog) {
+        AlertDialog(
+            onDismissRequest = { showModelDialog = false },
+            containerColor = AmoledSurface,
+            title = { Text("Gemini Model") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    GeminiModelOption.entries.forEach { option ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSelectModel(option)
+                                    showModelDialog = false
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selectedModel == option,
+                                onClick = {
+                                    onSelectModel(option)
+                                    showModelDialog = false
+                                }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(option.label, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = option.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showModelDialog = false }) {
+                    Text("Close")
+                }
+            }
+        )
     }
 }
 

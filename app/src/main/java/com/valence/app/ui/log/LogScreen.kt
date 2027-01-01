@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,12 +60,16 @@ import com.valence.app.domain.model.CheckIn
 import com.valence.app.domain.model.Emotion
 import com.valence.app.domain.model.Quadrant
 import com.valence.app.ui.theme.AmoledBlack
+import com.valence.app.ui.theme.AmoledBorder
+import com.valence.app.ui.theme.AmoledSurface
 import com.valence.app.ui.theme.QuadrantColors
 
 @Composable
 fun LogScreen(
     viewModel: LogViewModel,
     onCheckInLogged: (CheckIn) -> Unit,
+    hasGeminiKey: Boolean = false,
+    onOpenQuickVent: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -126,6 +131,42 @@ fun LogScreen(
                         },
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+
+            if (hasGeminiKey) {
+                Surface(
+                    color = AmoledSurface,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp, bottom = 4.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .border(1.dp, AmoledBorder, RoundedCornerShape(999.dp))
+                        .clickable { onOpenQuickVent() }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Write or dictate how you're feeling…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

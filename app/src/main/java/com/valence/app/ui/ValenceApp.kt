@@ -51,6 +51,7 @@ import com.valence.app.data.preferences.UserSettings
 import com.valence.app.domain.analytics.DateRangeOption
 import com.valence.app.domain.model.CheckIn
 import com.valence.app.domain.model.Quadrant
+import com.valence.app.ui.ai.QuickVentSheet
 import com.valence.app.ui.components.CheckInContextSheet
 import com.valence.app.ui.components.GeminiExportDialog
 import com.valence.app.ui.history.HistoryScreen
@@ -93,6 +94,8 @@ fun ValenceApp(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val allCheckIns by container.checkInRepository.allCheckInsFlow
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val hasGeminiKey by container.geminiApiKeyStore.hasKeyFlow
+        .collectAsStateWithLifecycle()
 
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -104,6 +107,7 @@ fun ValenceApp(
     var editingCheckIn by remember { mutableStateOf<CheckIn?>(null) }
     var isEditingJustLogged by remember { mutableStateOf(false) }
     var showGeminiExportDialog by remember { mutableStateOf(false) }
+    var showQuickVentSheet by remember { mutableStateOf(false) }
 
     val logViewModel: LogViewModel = viewModel(
         factory = LogViewModel.factory(
@@ -298,7 +302,9 @@ fun ValenceApp(
                         onCheckInLogged = { checkIn ->
                             isEditingJustLogged = true
                             editingCheckIn = checkIn
-                        }
+                        },
+                        hasGeminiKey = hasGeminiKey,
+                        onOpenQuickVent = { showQuickVentSheet = true }
                     )
                 }
 
@@ -310,7 +316,9 @@ fun ValenceApp(
                             editingCheckIn = checkIn
                         },
                         onOpenGeminiExport = { showGeminiExportDialog = true },
-                        onDrillDownToHistory = navigateToHistoryWithFilter
+                        onDrillDownToHistory = navigateToHistoryWithFilter,
+                        aiRepository = container.aiRepository,
+                        hasGeminiKey = hasGeminiKey
                     )
                 }
 
@@ -332,7 +340,9 @@ fun ValenceApp(
                             healthConnectManager = container.healthConnectManager,
                             safBackupManager = container.safBackupManager,
                             dailyAutoBackupScheduler = container.dailyAutoBackupScheduler,
-                            nudgeScheduler = container.nudgeScheduler
+                            nudgeScheduler = container.nudgeScheduler,
+                            geminiApiKeyStore = container.geminiApiKeyStore,
+                            aiRepository = container.aiRepository
                         )
                     )
                     SettingsScreen(viewModel = vm)
@@ -345,6 +355,8 @@ fun ValenceApp(
                 checkIn = target,
                 allTags = allTags,
                 isJustLogged = isEditingJustLogged,
+                aiRepository = container.aiRepository,
+                hasGeminiKey = hasGeminiKey,
                 onDismiss = {
                     editingCheckIn = null
                     isEditingJustLogged = false
@@ -374,6 +386,25 @@ fun ValenceApp(
                         isEditingJustLogged = false
                     }
                 }
+            )
+        }
+
+        if (showQuickVentSheet) {
+            QuickVentSheet(
+                aiRepository = container.aiRepository,
+                onAddTag = { category, name ->
+                    container.checkInRepository.addOrGetExistingTag(category, name)
+                },
+                onSaveCheckIn = { emotion, who, where, activity, note ->
+                    container.checkInRepository.logStructuredCheckIn(
+                        emotion = emotion,
+                        tagsWho = who,
+                        tagsWhere = where,
+                        tagsActivity = activity,
+                        note = note
+                    )
+                },
+                onDismiss = { showQuickVentSheet = false }
             )
         }
 

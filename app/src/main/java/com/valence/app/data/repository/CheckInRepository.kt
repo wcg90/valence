@@ -81,6 +81,43 @@ class CheckInRepository(
         return checkIn
     }
 
+    suspend fun logStructuredCheckIn(
+        emotion: Emotion,
+        tagsWho: List<String>,
+        tagsWhere: List<String>,
+        tagsActivity: List<String>,
+        note: String?
+    ): CheckIn {
+        val now = ZonedDateTime.now()
+        val instant = now.toInstant()
+        val cleanedNote = note?.trim()?.takeIf { it.isNotEmpty() }
+        val checkIn = CheckIn(
+            id = UUID.randomUUID().toString(),
+            timestampUtc = instant.toString(),
+            timezoneOffset = formatZoneOffset(now),
+            logicalDate = now.toLocalDate().toString(),
+            epochMillis = instant.toEpochMilli(),
+            emotionName = emotion.name,
+            quadrant = emotion.quadrant,
+            energyScore = emotion.energy,
+            pleasantnessScore = emotion.pleasantness,
+            tagsWho = tagsWho.distinct(),
+            tagsWhere = tagsWhere.distinct(),
+            tagsActivity = tagsActivity.distinct(),
+            note = cleanedNote
+        )
+        checkInDao.upsert(checkIn.toEntity())
+        onCheckInsChanged()
+        launchHealthContextCapture(checkIn.id, instant)
+        return checkIn
+    }
+
+    suspend fun getAllTagsSnapshot(): List<CustomTag> =
+        customTagDao.getAllSnapshot().map { it.toDomain() }
+
+    suspend fun getAllCheckInsSnapshot(): List<CheckIn> =
+        checkInDao.getAllSnapshot().map { it.toDomain() }
+
     suspend fun updateCheckIn(
         id: String,
         emotion: Emotion,

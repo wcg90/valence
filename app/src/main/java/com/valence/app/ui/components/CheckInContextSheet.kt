@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Schedule
@@ -29,6 +30,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,6 +64,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import com.valence.app.data.ai.ReflectionNoteFormatter
+import com.valence.app.data.ai.UnpackPromptResult
+import com.valence.app.data.ai.ValenceAiRepository
+import com.valence.app.data.ai.ValenceAiResult
 import com.valence.app.domain.catalog.EmotionCatalog
 import com.valence.app.domain.model.CheckIn
 import com.valence.app.domain.model.CustomTag
@@ -86,6 +92,8 @@ fun CheckInContextSheet(
     checkIn: CheckIn,
     allTags: List<CustomTag>,
     isJustLogged: Boolean = false,
+    aiRepository: ValenceAiRepository? = null,
+    hasGeminiKey: Boolean = false,
     onDismiss: () -> Unit,
     onAddTag: suspend (TagCategory, String) -> String? = { _, name -> name.trim().takeIf { it.isNotEmpty() } },
     onSave: (
@@ -117,6 +125,11 @@ fun CheckInContextSheet(
     var selectedWhere by remember(checkIn.id) { mutableStateOf(checkIn.tagsWhere.toSet()) }
     var selectedActivity by remember(checkIn.id) { mutableStateOf(checkIn.tagsActivity.toSet()) }
     var note by remember(checkIn.id) { mutableStateOf(checkIn.note.orEmpty()) }
+    val unpackScope = rememberCoroutineScope()
+    var unpackPrompt by remember(checkIn.id) { mutableStateOf<UnpackPromptResult?>(null) }
+    var unpackReply by remember(checkIn.id) { mutableStateOf("") }
+    var isUnpacking by remember(checkIn.id) { mutableStateOf(false) }
+    var unpackError by remember(checkIn.id) { mutableStateOf<String?>(null) }
 
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
@@ -363,6 +376,121 @@ fun CheckInContextSheet(
                     unfocusedBorderColor = AmoledBorder
                 )
             )
+
+            // Optional 1-question "Unpack this" prompt
+            if (hasGeminiKey && aiRepository != null) {
+                Surface(
+                    color = AmoledSurfaceHigh,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, AmoledBorder, RoundedCornerShape(12.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = unpackPrompt?.angleTag ?: "Optional Reflection",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.vibrant
+                            )
+                            TextButton(
+                                onClick = {
+                                    unpackScope.launch {
+                                        isUnpacking = true
+                                        unpackError = null
+                                        when (
+                                            val res = aiRepository.generateUnpackQuestion(
+                                                emotion = selectedEmotion,
+                                                tagsWho = selectedWho.toList(),
+                                                tagsWhere = selectedWhere.toList(),
+                                                tagsActivity = selectedActivity.toList(),
+                                                note = note,
+                                                healthContext = checkIn.healthContext
+                                            )
+                                        ) {
+                                            is ValenceAiResult.Error -> unpackError = res.message
+                                            is ValenceAiResult.Success -> {
+                                                unpackPrompt = res.data
+                                                unpackReply = ""
+                                            }
+                                        }
+                                        isUnpacking = false
+                                    }
+                                },
+                                enabled = !isUnpacking
+                            ) {
+                                if (isUnpacking) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Thinking…")
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AutoAwesome,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (unpackPrompt == null) "Unpack this" else "Different question")
+                                }
+                            }
+                        }
+
+                        unpackError?.let { err ->
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+
+                        unpackPrompt?.let { prompt ->
+                            Text(
+                                text = prompt.question,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            OutlinedTextField(
+                                value = unpackReply,
+                                onValueChange = { unpackReply = it },
+                                placeholder = { Text("Short reply…") },
+                                minLines = 1,
+                                maxLines = 3,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        note = ReflectionNoteFormatter.appendReflection(
+                                            existingNote = note,
+                                            question = prompt.question,
+                                            answer = unpackReply
+                                        )
+                                        unpackReply = ""
+                                        unpackPrompt = null
+                                    },
+                                    enabled = unpackReply.isNotBlank()
+                                ) {
+                                    Text("Add to note")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             }
 

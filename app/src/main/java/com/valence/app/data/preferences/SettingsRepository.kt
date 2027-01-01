@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.valence.app.data.ai.GeminiModelOption
 import com.valence.app.domain.nudge.NudgeConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -40,7 +41,8 @@ data class UserSettings(
     val autoBackupMinute: Int = 0,
     val lastAutoBackupAt: Long? = null,
     val lastAutoBackupError: String? = null,
-    val preferredHealthSource: String? = null
+    val preferredHealthSource: String? = null,
+    val geminiModel: GeminiModelOption = GeminiModelOption.FLASH_LITE_3_5
 ) {
     val hasAutoBackupTarget: Boolean
         get() = !autoBackupUri.isNullOrBlank()
@@ -78,6 +80,7 @@ class SettingsRepository(private val context: Context) {
         val LAST_AUTO_BACKUP_AT = longPreferencesKey("last_auto_backup_at")
         val LAST_AUTO_BACKUP_ERROR = stringPreferencesKey("last_auto_backup_error")
         val PREFERRED_HEALTH_SOURCE = stringPreferencesKey("preferred_health_source")
+        val GEMINI_MODEL = stringPreferencesKey("gemini_model")
     }
 
     val settingsFlow: Flow<UserSettings> = context.valenceDataStore.data.map { prefs ->
@@ -102,7 +105,9 @@ class SettingsRepository(private val context: Context) {
             autoBackupMinute = (prefs[Keys.AUTO_BACKUP_MINUTE] ?: 0).coerceIn(0, 59),
             lastAutoBackupAt = prefs[Keys.LAST_AUTO_BACKUP_AT],
             lastAutoBackupError = prefs[Keys.LAST_AUTO_BACKUP_ERROR],
-            preferredHealthSource = prefs[Keys.PREFERRED_HEALTH_SOURCE]
+            preferredHealthSource = prefs[Keys.PREFERRED_HEALTH_SOURCE],
+            geminiModel = GeminiModelOption.fromModelId(prefs[Keys.GEMINI_MODEL])
+                ?: GeminiModelOption.FLASH_LITE_3_5
         )
     }
 
@@ -114,6 +119,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setUseDynamicColor(enabled: Boolean) {
         context.valenceDataStore.edit { it[Keys.USE_DYNAMIC_COLOR] = enabled }
+    }
+
+    suspend fun setGeminiModel(model: GeminiModelOption) {
+        context.valenceDataStore.edit { it[Keys.GEMINI_MODEL] = model.modelId }
     }
 
     suspend fun updateNudgeSettings(transform: (UserSettings) -> UserSettings) {

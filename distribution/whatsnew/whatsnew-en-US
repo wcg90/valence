@@ -1,1 +1,4 @@
-- Updates Jetpack Compose dependencies to the latest BOM release.
+- Adds optional BYOK Gemini AI features in Settings (device-local encrypted key & model picker, excluded from backups).
+- Adds Quick Vent -> Structured Check-In pill on the Log screen to map brief notes to emotions & tags before saving.
+- Adds an optional 1-question "Unpack this" reflection prompt inside check-ins (saved into your note).
+- Adds cached Weekly Emotional Weather and Note & Trigger Themes cards on Trends (manual Gemini export stays intact).

@@ -4,6 +4,9 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.valence.app.data.ai.GeminiApiKeyStore
+import com.valence.app.data.ai.GeminiModelOption
+import com.valence.app.data.ai.ValenceAiRepository
 import com.valence.app.data.backup.DailyAutoBackupPolicy
 import com.valence.app.data.backup.DailyAutoBackupScheduler
 import com.valence.app.data.backup.SafBackupManager
@@ -34,7 +37,10 @@ data class SettingsUiState(
     val canScheduleExactAlarms: Boolean = true,
     val isBackupRunning: Boolean = false,
     val isHealthBackfillRunning: Boolean = false,
-    val transientMessage: String? = null
+    val transientMessage: String? = null,
+    val hasGeminiApiKey: Boolean = false,
+    val geminiKeyMessage: String? = null,
+    val geminiKeyError: String? = null
 )
 
 class SettingsViewModel(
@@ -43,7 +49,9 @@ class SettingsViewModel(
     private val healthConnectManager: HealthConnectManager,
     private val safBackupManager: SafBackupManager,
     private val dailyAutoBackupScheduler: DailyAutoBackupScheduler,
-    private val nudgeScheduler: NudgeScheduler
+    private val nudgeScheduler: NudgeScheduler,
+    private val geminiApiKeyStore: GeminiApiKeyStore? = null,
+    private val aiRepository: ValenceAiRepository? = null
 ) : ViewModel() {
 
     private val healthStatus = MutableStateFlow(
@@ -53,6 +61,15 @@ class SettingsViewModel(
     private val isHealthBackfillRunning = MutableStateFlow(false)
     private val transientMessage = MutableStateFlow<String?>(null)
     private val canExactAlarms = MutableStateFlow(nudgeScheduler.canScheduleExactAlarms())
+    private val geminiKeyMessage = MutableStateFlow<String?>(null)
+    private val geminiKeyError = MutableStateFlow<String?>(null)
+    private val fallbackHasGeminiKey = MutableStateFlow(false)
+
+    private val geminiExtrasFlow = combine(
+        geminiApiKeyStore?.hasKeyFlow ?: fallbackHasGeminiKey,
+        geminiKeyMessage,
+        geminiKeyError
+    ) { hasKey, msg, err -> Triple(hasKey, msg, err) }
 
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.settingsFlow,
@@ -60,14 +77,19 @@ class SettingsViewModel(
         checkInRepository.allCheckInsFlow,
         healthStatus,
         combine(
-            canExactAlarms,
-            isBackupRunning,
-            isHealthBackfillRunning,
-            transientMessage
-        ) { exact, running, healthRunning, msg ->
-            SettingsExtras(exact, running, healthRunning, msg)
-        }
-    ) { settings, tags, checkIns, hc, extras ->
+            combine(
+                canExactAlarms,
+                isBackupRunning,
+                isHealthBackfillRunning,
+                transientMessage
+            ) { exact, running, healthRunning, msg ->
+                SettingsExtras(exact, running, healthRunning, msg)
+            },
+            geminiExtrasFlow
+        ) { extras, gemini -> extras to gemini }
+    ) { settings, tags, checkIns, hc, tail ->
+        val extras = tail.first
+        val gemini = tail.second
         SettingsUiState(
             settings = settings,
             tags = tags,
@@ -76,7 +98,10 @@ class SettingsViewModel(
             canScheduleExactAlarms = extras.canScheduleExactAlarms,
             isBackupRunning = extras.isBackupRunning,
             isHealthBackfillRunning = extras.isHealthBackfillRunning,
-            transientMessage = extras.transientMessage
+            transientMessage = extras.transientMessage,
+            hasGeminiApiKey = gemini.first,
+            geminiKeyMessage = gemini.second,
+            geminiKeyError = gemini.third
         )
     }.stateIn(
         scope = viewModelScope,
@@ -355,6 +380,44 @@ class SettingsViewModel(
         }
     }
 
+    fun saveGeminiApiKey(rawKey: String) {
+        val store = geminiApiKeyStore ?: return
+        val trimmed = rawKey.trim()
+        if (trimmed.isEmpty()) {
+            geminiKeyError.value = "Enter a valid Gemini API key."
+            geminiKeyMessage.value = null
+            return
+        }
+        val ok = store.saveKey(trimmed)
+        if (ok) {
+            geminiKeyError.value = null
+            geminiKeyMessage.value = "Saved encrypted on this device."
+        } else {
+            geminiKeyMessage.value = null
+            geminiKeyError.value = "Could not save key in Android Keystore."
+        }
+    }
+
+    fun clearGeminiApiKey() {
+        geminiApiKeyStore?.clearKey()
+        geminiKeyError.value = null
+        geminiKeyMessage.value = "Gemini API key removed."
+    }
+
+    fun setGeminiModel(model: GeminiModelOption) {
+        viewModelScope.launch {
+            settingsRepository.setGeminiModel(model)
+        }
+    }
+
+    fun clearAiCache() {
+        viewModelScope.launch {
+            aiRepository?.clearAllCache()
+            geminiKeyError.value = null
+            geminiKeyMessage.value = "Local AI cache cleared."
+        }
+    }
+
     private fun formatRestoreMessage(restoredCount: Int, skippedCount: Int): String {
         return if (skippedCount > 0) {
             "Restored $restoredCount check-ins ($skippedCount skipped)"
@@ -370,7 +433,9 @@ class SettingsViewModel(
             healthConnectManager: HealthConnectManager,
             safBackupManager: SafBackupManager,
             dailyAutoBackupScheduler: DailyAutoBackupScheduler,
-            nudgeScheduler: NudgeScheduler
+            nudgeScheduler: NudgeScheduler,
+            geminiApiKeyStore: GeminiApiKeyStore? = null,
+            aiRepository: ValenceAiRepository? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -380,7 +445,9 @@ class SettingsViewModel(
                     healthConnectManager = healthConnectManager,
                     safBackupManager = safBackupManager,
                     dailyAutoBackupScheduler = dailyAutoBackupScheduler,
-                    nudgeScheduler = nudgeScheduler
+                    nudgeScheduler = nudgeScheduler,
+                    geminiApiKeyStore = geminiApiKeyStore,
+                    aiRepository = aiRepository
                 ) as T
             }
         }
