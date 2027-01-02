@@ -43,7 +43,7 @@ class PermissionsRationaleActivity : ComponentActivity() {
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Valence is 100% offline-first with no accounts, analytics SDKs, or cloud servers.",
+                            text = "Valence is local-first with no developer accounts, ads, analytics SDKs, or developer servers.",
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(
@@ -57,7 +57,7 @@ class PermissionsRationaleActivity : ComponentActivity() {
                         Text("• Daily Steps (midnight to check-in time)", style = MaterialTheme.typography.bodySmall)
                         Text("• Alcohol Consumption (day-of and prior-day drink counts on Android 17+)", style = MaterialTheme.typography.bodySmall)
                         Text(
-                            text = "Your health context never leaves your device unless you explicitly export a backup JSON or share an analysis prompt.",
+                            text = "Your health context stays on your device unless you explicitly export a backup JSON, share an analysis prompt, or enable optional Gemini AI reflections with your own API key (sent directly to Google's Gemini API over HTTPS).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
